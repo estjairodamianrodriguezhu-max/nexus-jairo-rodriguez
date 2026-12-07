@@ -112,6 +112,13 @@ public sealed class NexusAdventureForm : Form
             UpdateInfo("Aquí no hay recursos ni riesgos. Acércate a un símbolo brillante.");
             return;
         }
+        if (current == '⚠')
+        {
+            using var encounter = new NexusEncounterForm(world == 1 || (px + py) % 3 == 0);
+            timer.Stop();
+            try { if (encounter.ShowDialog(this) != DialogResult.OK) { UpdateInfo("Encuentro pendiente. Puedes volver a intentarlo."); return; } }
+            finally { timer.Start(); }
+        }
         if (interact(px, py, current))
         {
             var chars = rows[py].ToCharArray();
@@ -188,7 +195,8 @@ public sealed class NexusAdventureForm : Form
             int left = x * Tile, top = y * Tile;
             var rect = new Rectangle(left, top, Tile, Tile);
             g.FillRectangle(c == '~' ? water : c == '?' ? unknown : (x + y) % 2 == 0 ? ground : alternate, rect);
-            g.DrawRectangle(border, rect);
+            if (world == 1) g.DrawRectangle(border, rect);
+            using (var shade = new LinearGradientBrush(rect, Color.FromArgb(28, 180, 210, 190), Color.FromArgb(45, 0, 0, 0), 65f)) g.FillRectangle(shade, rect);
             if (c == '#') { using var obstacle = new SolidBrush(Color.FromArgb(78, 93, 108)); g.FillPolygon(obstacle, new Point[] { new(left+7, top+60), new(left+22, top+12), new(left+55, top+8), new(left+69, top+58) }); }
             // Fixed geometric details create a textured terrain without external image assets.
             int seed = (wx * 37 + wy * 53 + world * 19) % 37;
@@ -196,7 +204,7 @@ public sealed class NexusAdventureForm : Form
             {
                 g.FillEllipse(rock, left + 8 + seed % 15, top + 10 + seed % 19, 7, 5);
                 g.FillEllipse(rock, left + 40 + seed % 9, top + 49, 11, 6);
-                if (seed % 5 == 0) { using var foliage = new SolidBrush(world == 0 ? Color.FromArgb(38, 142, 114) : Color.FromArgb(70, 88, 157)); g.FillEllipse(foliage, left + 14, top + 33, 21, 17); }
+                if (seed % 5 == 0 && c == '.') { using var foliage = new SolidBrush(world == 0 ? Color.FromArgb(38, 142, 114) : Color.FromArgb(70, 88, 157)); g.FillEllipse(Brushes.Black,left+12,top+42,38,16); g.FillEllipse(foliage,left+12,top+19,35,35); g.FillEllipse(foliage,left+27,top+12,28,31); }
             }
             if (c == '~')
             {
@@ -210,7 +218,9 @@ public sealed class NexusAdventureForm : Form
             {
                 Point[] gem = { new(left + 38, top + 11), new(left + 58, top + 36),
                     new(left + 38, top + 62), new(left + 18, top + 36) };
+                using (var halo = new SolidBrush(Color.FromArgb(65,60,239,255))) g.FillEllipse(halo,left+5,top+5,66,66);
                 g.FillPolygon(crystal, gem);
+                g.FillPolygon(Brushes.Teal,new Point[]{gem[0],gem[1],gem[2],new(left+38,top+36)});
                 g.DrawPolygon(Pens.White, gem);
             }
             if (c == '⚠')
@@ -235,7 +245,12 @@ public sealed class NexusAdventureForm : Form
         g.DrawEllipse(aura, cx - 27 - pulse, cy - 27 - pulse, 54 + pulse * 2, 54 + pulse * 2);
         using var suit = new SolidBrush(Color.FromArgb(38, 177, 231));
         g.FillEllipse(Brushes.WhiteSmoke, cx - 12, cy - 22, 24, 24);
+        g.FillEllipse(Brushes.Black,cx-22,cy+17,44,15);
+        g.FillRectangle(Brushes.LightSlateGray,cx-13,cy+14,10,16);
+        g.FillRectangle(Brushes.LightSlateGray,cx+3,cy+14,10,16);
         g.FillEllipse(suit, cx - 17, cy - 1, 34, 28);
+        g.FillRectangle(Brushes.DarkSlateGray,cx+12,cy-1,19,9);
+        g.FillRectangle(Brushes.Cyan,cx+25,cy,6,4);
         g.FillRectangle(Brushes.DarkSlateBlue, cx - 9, cy - 16, 18, 7);
         g.DrawString("EXPLORADOR", small, Brushes.White, cx - 39, cy + 28);
         g.ResetTransform();
