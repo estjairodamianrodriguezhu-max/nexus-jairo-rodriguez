@@ -44,7 +44,7 @@ public sealed class NexusAdventureForm : Form
         this.interact = interact;
         this.hud = hud;
         rows = map.Split('|');
-        Text = "NEXUS 6.0  //  EXPANSIÓN DIMENSIONAL  //  IRIS-" + (world == 0 ? "07" : "12");
+        Text = "NEXUS 7.0  //  PROTOCOLO DE SUPERVIVENCIA  //  IRIS-" + (world == 0 ? "07" : "12");
         Size = new Size(1220, 820);
         MinimumSize = new Size(820, 550);
         StartPosition = FormStartPosition.CenterParent;
@@ -91,7 +91,7 @@ public sealed class NexusAdventureForm : Form
         }
         px = nx; py = ny;
         UpdateInfo(target == '◆' ? "Cristal encontrado. Pulsa E para recogerlo." :
-            target == '⚠' ? "¡Riesgo detectado! Pulsa E para estabilizarlo." :
+            target == '⚠' ? (world == 1 || (px + py) % 3 == 0 ? "Centinela hostil. Pulsa E para combatir." : "Reactor inestable. Pulsa E para reparar.") :
             "Explorando sector IRIS. E = interactuar, ESC = salir.");
         surface.Invalidate();
     }
