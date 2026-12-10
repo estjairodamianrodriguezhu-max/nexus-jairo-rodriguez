@@ -32,17 +32,22 @@ public sealed class NexusAdventureForm : Form
     };
     private int px = 2, py = 2;
     private int tick;
+    private int facing;
+    private int movedAt = -20;
+    private readonly Func<char, bool> canInteract;
+    private readonly Bitmap[] explorer = LoadExplorer();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 50 };
     private const int Tile = 76;
     private int viewColumns = 13;
     private int viewRows = 8;
     private bool showMiniMap = true;
 
-    public NexusAdventureForm(int world, string map, Func<int, int, char, bool> interact, Func<string> hud)
+    public NexusAdventureForm(int world, string map, Func<int, int, char, bool> interact, Func<string> hud, Func<char, bool> canInteract)
     {
         this.world = world;
         this.interact = interact;
         this.hud = hud;
+        this.canInteract = canInteract;
         rows = map.Split('|');
         Text = "NEXUS 7.0  //  PROTOCOLO DE SUPERVIVENCIA  //  IRIS-" + (world == 0 ? "07" : "12");
         Size = new Size(1220, 820);
@@ -55,7 +60,11 @@ public sealed class NexusAdventureForm : Form
         surface.Paint += Draw;
         timer.Tick += (_, _) => { tick++; surface.Invalidate(); };
         Shown += (_, _) => { timer.Start(); UpdateInfo("Explora el mapa. Puedes ajustar el zoom con + y -."); };
-        FormClosed += (_, _) => timer.Dispose();
+        Disposed += (_, _) =>
+        {
+            timer.Dispose();
+            foreach (var sprite in explorer) sprite.Dispose();
+        };
         KeyDown += OnKey;
     }
 
@@ -82,6 +91,7 @@ public sealed class NexusAdventureForm : Form
             default: return;
         }
         e.SuppressKeyPress = true;
+        facing = dx < 0 ? 2 : dx > 0 ? 3 : dy < 0 ? 1 : 0;
         int nx = px + dx, ny = py + dy;
         char target = At(nx, ny);
         if (target == '#' || target == '~')
@@ -90,8 +100,9 @@ public sealed class NexusAdventureForm : Form
             return;
         }
         px = nx; py = ny;
-        UpdateInfo(target == '◆' ? "Cristal encontrado. Pulsa E para recogerlo." :
-            target == '⚠' ? (world == 1 || (px + py) % 3 == 0 ? "Centinela hostil. Pulsa E para combatir." : "Reactor inestable. Pulsa E para reparar.") :
+        movedAt = tick;
+        UpdateInfo(target == '◆' ? "Veta de cristal. Pulsa E para abrir la extracción." :
+            target == '⚠' ? "Amenaza dimensional. Pulsa E para abrir la defensa." :
             "Explorando sector IRIS. E = interactuar, ESC = salir.");
         surface.Invalidate();
     }
@@ -112,13 +123,25 @@ public sealed class NexusAdventureForm : Form
             UpdateInfo("Aquí no hay recursos ni riesgos. Acércate a un símbolo brillante.");
             return;
         }
-        if (current == '⚠')
+        if (!canInteract(current))
         {
-            using var encounter = new NexusEncounterForm(world == 1 || (px + py) % 3 == 0);
-            timer.Stop();
-            try { if (encounter.ShowDialog(this) != DialogResult.OK) { UpdateInfo("Encuentro pendiente. Puedes volver a intentarlo."); return; } }
-            finally { timer.Start(); }
+            UpdateInfo("Necesitas 10 puntos de energía para resolver este riesgo.");
+            return;
         }
+
+        using Form activity = current == '◆' ? new NexusMiningForm() : new NexusEncounterForm(world == 1);
+        timer.Stop();
+        try
+        {
+            if (activity.ShowDialog(this) != DialogResult.OK)
+            {
+                UpdateInfo(current == '◆' ? "Veta pendiente. Puedes volver a extraerla." :
+                    "Riesgo pendiente. Puedes volver a intentarlo.");
+                return;
+            }
+        }
+        finally { timer.Start(); }
+
         if (interact(px, py, current))
         {
             var chars = rows[py].ToCharArray();
@@ -158,6 +181,38 @@ public sealed class NexusAdventureForm : Form
         g.DrawString("IRIS  /  MAPA 40 × 30", font, Brushes.White, left, top + NexusWorld.Height * cell + 3);
     }
 
+    private static Bitmap[] LoadExplorer()
+    {
+        using var stream = typeof(NexusAdventureForm).Assembly.GetManifestResourceStream("Nexus.Explorer")!;
+        using var sheet = new Bitmap(stream);
+        var sprites = new Bitmap[4];
+        int width = sheet.Width / 2;
+        int height = sheet.Height / 2;
+        for (int i = 0; i < sprites.Length; i++)
+        {
+            using var raw = sheet.Clone(new Rectangle(i % 2 * width, i / 2 * height, width, height),
+                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            int left = width, right = 0, top = height, bottom = 0;
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                var pixel = raw.GetPixel(x, y);
+                if (pixel.R - pixel.G > 45 && pixel.B - pixel.G > 42)
+                {
+                    raw.SetPixel(x, y, Color.Transparent);
+                    continue;
+                }
+                left = Math.Min(left, x);
+                right = Math.Max(right, x);
+                top = Math.Min(top, y);
+                bottom = Math.Max(bottom, y);
+            }
+            sprites[i] = raw.Clone(Rectangle.FromLTRB(left, top, right + 1, bottom + 1),
+                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        }
+        return sprites;
+    }
+
     private void Draw(object? sender, PaintEventArgs e)
     {
         Graphics g = e.Graphics;
@@ -185,7 +240,6 @@ public sealed class NexusAdventureForm : Form
         using var danger = new SolidBrush(Color.FromArgb(247, 92, 70));
         using var baseBrush = new SolidBrush(Color.FromArgb(120, 196, 145));
         using var text = new Font("Segoe UI", 21, FontStyle.Bold);
-        using var small = new Font("Segoe UI", 10, FontStyle.Bold);
 
         for (int y = 0; y < count; y++)
         for (int x = 0; x < cols; x++)
@@ -238,21 +292,17 @@ public sealed class NexusAdventureForm : Form
             if (c == '?') g.DrawString("?", text, Brushes.DimGray, left + 27, top + 18);
         }
 
-        // Draw the explorer on top of terrain, with a simple animated glow.
-        int cx = (px - startX) * Tile + Tile / 2, cy = (py - startY) * Tile + Tile / 2;
-        int pulse = 3 + (int)(3 * Math.Sin(tick * .13));
-        using var aura = new Pen(Color.FromArgb(130, 59, 226, 248), 3);
-        g.DrawEllipse(aura, cx - 27 - pulse, cy - 27 - pulse, 54 + pulse * 2, 54 + pulse * 2);
-        using var suit = new SolidBrush(Color.FromArgb(38, 177, 231));
-        g.FillEllipse(Brushes.WhiteSmoke, cx - 12, cy - 22, 24, 24);
-        g.FillEllipse(Brushes.Black,cx-22,cy+17,44,15);
-        g.FillRectangle(Brushes.LightSlateGray,cx-13,cy+14,10,16);
-        g.FillRectangle(Brushes.LightSlateGray,cx+3,cy+14,10,16);
-        g.FillEllipse(suit, cx - 17, cy - 1, 34, 28);
-        g.FillRectangle(Brushes.DarkSlateGray,cx+12,cy-1,19,9);
-        g.FillRectangle(Brushes.Cyan,cx+25,cy,6,4);
-        g.FillRectangle(Brushes.DarkSlateBlue, cx - 9, cy - 16, 18, 7);
-        g.DrawString("EXPLORADOR", small, Brushes.White, cx - 39, cy + 28);
+        int cx = (px - startX) * Tile + Tile / 2;
+        int cy = (py - startY) * Tile + Tile / 2;
+        int sinceMove = tick - movedAt;
+        float bob = sinceMove < 7 ? (float)Math.Sin(sinceMove * .85) * 3 : (float)Math.Sin(tick * .13) * .7f;
+        using var shadow = new SolidBrush(Color.FromArgb(130, 0, 0, 0));
+        g.FillEllipse(shadow, cx - 23, cy + 21, 46, 13);
+        var sprite = explorer[facing];
+        const int height = 94;
+        float width = height * (float)sprite.Width / sprite.Height;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.DrawImage(sprite, cx - width / 2, cy + 28 - height + bob, width, height);
         g.ResetTransform();
         if (showMiniMap) DrawMiniMap(g);
     }

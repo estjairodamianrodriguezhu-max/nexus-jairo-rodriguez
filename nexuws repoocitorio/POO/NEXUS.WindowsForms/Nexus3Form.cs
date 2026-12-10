@@ -206,9 +206,17 @@ public sealed class Nexus3Form : Form
         bottom.Controls.Add(status);
     }
 
+    void ClearPage()
+    {
+        animatedHero = null;
+        while (page.Controls.Count > 0)
+            page.Controls[0].Dispose();
+        page.AutoScrollPosition = Point.Empty;
+    }
+
     void Screen(string title, string subtitle)
     {
-        page.Controls.Clear(); animatedHero = null;
+        ClearPage();
         var h = Label(title.ToUpperInvariant(), 25, true); h.Dock = DockStyle.Top; h.Height = 55;
         var s = Label(subtitle, 11, false, muted); s.Dock = DockStyle.Top; s.Height = 44;
         page.Controls.Add(s); page.Controls.Add(h);
@@ -257,10 +265,41 @@ public sealed class Nexus3Form : Form
         c.Controls.Add(bar); c.Controls.Add(l); Add(c);
     }
 
+    void MissionBanner()
+    {
+        var banner = new BufferedPanel { Height = 285, BackColor = bg };
+        using var stream = typeof(Nexus3Form).Assembly.GetManifestResourceStream("Nexus.Portal")!;
+        using var source = Image.FromStream(stream);
+        var artwork = new Bitmap(source);
+        banner.Resize += (_, _) => banner.Invalidate();
+        banner.Disposed += (_, _) => artwork.Dispose();
+        banner.Paint += (_, e) =>
+        {
+            var bounds = banner.ClientRectangle;
+            if (bounds.Width <= 0 || bounds.Height <= 0) return;
+            var g = e.Graphics;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            float scale = Math.Max((float)bounds.Width / artwork.Width, (float)bounds.Height / artwork.Height);
+            float width = artwork.Width * scale, height = artwork.Height * scale;
+            g.DrawImage(artwork, bounds.Width - width, (bounds.Height - height) / 2, width, height);
+            using var shade = new LinearGradientBrush(bounds, Color.FromArgb(243, 4, 12, 27),
+                Color.FromArgb(12, 4, 12, 27), LinearGradientMode.Horizontal);
+            g.FillRectangle(shade, bounds);
+            using var title = new Font("Segoe UI", 40, FontStyle.Bold);
+            using var caption = new Font("Segoe UI", 11, FontStyle.Bold);
+            using var accent = new SolidBrush(cyan);
+            g.FillRectangle(accent, 28, 72, 45, 3);
+            g.DrawString("NEXUS", title, Brushes.White, 22, 85);
+            g.DrawString("CENTRO DE OPERACIONES IRIS", caption, accent, 28, 166);
+        };
+        Add(banner);
+    }
+
     void Home()
     {
-        Screen("Panel principal", "NEXUS 5.0  •  Inventario, mejoras, música y misiones.");
-        Hero("PROTOCOLO NEXUS", "RED IRIS OPERATIVA   /   ACCESO DIMENSIONAL HABILITADO");
+        ClearPage();
+        MissionBanner();
+        Add(Button(player == null ? "CREAR PERFIL DE EXPLORADOR" : "INICIAR EXPLORACIÓN", player == null ? Profile : Explore, true));
         Info("ESTADO DE LA MISIÓN", player == null ? "No hay explorador registrado. Crea un perfil para comenzar." :
             "CADETE: " + player.Nombre + "    EDAD: " + player.Edad + "\nENERGÍA: " + player.Energia + "%    ESTABILIDAD: " + player.Estabilidad + "%    INTERFERENCIA: " + anomaly.NivelInterferencia + "%", 125);
         Info("UNIVERSO IRIS", "02 realidades: Valle de Cristal y Sector Abisal.\nExplora, analiza anomalías y mantén tu energía vital.", 125);
@@ -270,7 +309,6 @@ public sealed class Nexus3Form : Form
         Info("ESTADÍSTICAS DE MISIÓN", "Inmersiones realizadas: " + exploredMissions + "     Sectores escaneados: " + scannedSectors +
             "\nNivel: " + NexusProgress.Level(save.Experience) + "     Experiencia: " + save.Experience + " XP", 112);
         Meter("PROGRESO DEL SIGUIENTE NIVEL", NexusProgress.LevelProgress(save.Experience));
-        Add(Button(player == null ? "CREAR PERFIL DE EXPLORADOR" : "INICIAR EXPLORACIÓN", player == null ? Profile : Explore, true));
         if (player != null) { Meter("ENERGÍA VITAL", player.Energia); Meter("ESTABILIDAD", player.Estabilidad); }
     }
 
@@ -337,11 +375,14 @@ public sealed class Nexus3Form : Form
         Screen("Anomalías IRIS", "Monitoreo de interferencia cuántica.");
         Meter("INTERFERENCIA CUÁNTICA", anomaly.NivelInterferencia);
         Info("ANÁLISIS DE RIESGO", "Interferencia actual: " + anomaly.NivelInterferencia +
-            "%\nEnergía disponible: " + player!.Energia + "%\nIntervenir consume 10 de energía y reduce 15 de interferencia.", 155);
+            "%\nEnergía disponible: " + player!.Energia + "%\nGana la defensa para reducir 15 de interferencia. Una victoria consume 10 de energía.", 155);
         Add(Button("ANALIZAR E INTERVENIR", () => {
             if (anomaly.NivelInterferencia == 0) { MessageBox.Show("Anomalía neutralizada."); return; }
             if (player.Energia < 15) { MessageBox.Show("Energía insuficiente."); return; }
-            player.ModificarEnergia(-10); anomaly.ReducirInterferencia(15);
+            using var encounter = new NexusEncounterForm(anomaly.NivelInterferencia >= 25);
+            if (encounter.ShowDialog(this) != DialogResult.OK) return;
+            player.ModificarEnergia(-10);
+            anomaly.ReducirInterferencia(15);
             save.Interventions++;
             Award(15, "Interferencia reducida a " + anomaly.NivelInterferencia + "%");
             Anomalies();
@@ -404,7 +445,8 @@ public sealed class Nexus3Form : Form
                 return false;
             },
             () => "◆ " + save.Crystals + " cristales    ⚡ " + player!.Energia +
-                  "% energía    ★ " + save.Experience + " XP");
+                  "% energía    ★ " + save.Experience + " XP",
+            symbol => symbol != '⚠' || player!.Energia >= 10);
         adventure.ShowDialog(this);
         Cartography();
     }

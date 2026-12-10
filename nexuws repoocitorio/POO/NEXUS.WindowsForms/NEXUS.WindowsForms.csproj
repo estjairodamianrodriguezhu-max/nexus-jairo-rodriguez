@@ -11,6 +11,10 @@
     <Compile Include="../POO/Anomalia.cs" Link="Dominio/Anomalia.cs" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Assets/Explorer.png" LogicalName="Nexus.Explorer" />
+    <EmbeddedResource Include="Assets/Portal.jpg" LogicalName="Nexus.Portal" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
   </ItemGroup>
 </Project>
