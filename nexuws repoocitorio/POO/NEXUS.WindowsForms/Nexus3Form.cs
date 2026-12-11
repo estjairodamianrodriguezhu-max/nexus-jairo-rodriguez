@@ -92,6 +92,9 @@ public sealed class Nexus3Form : Form
             save.ResolvedRisks = loaded.ResolvedRisks;
             save.EnergyUpgrade = loaded.EnergyUpgrade;
             save.StabilityUpgrade = loaded.StabilityUpgrade;
+            save.ArmorUpgrade = loaded.ArmorUpgrade;
+            save.CapacitorUpgrade = loaded.CapacitorUpgrade;
+            save.UnlockedWeapons = loaded.UnlockedWeapons;
             save.MusicEnabled = loaded.MusicEnabled;
             save.MusicVolume = loaded.MusicVolume;
             save.ScannedCells = loaded.ScannedCells;
@@ -106,12 +109,12 @@ public sealed class Nexus3Form : Form
                 "NEXUS // Guardado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
-    readonly string[] worlds = { "IRIS-07  •  VALLE DE CRISTAL", "IRIS-12  •  SECTOR ABISAL" };
+    readonly string[] worlds = NexusCampaign.Regions.Select(region => region.Title).ToArray();
     readonly string[] maps = { "..◆...????|.⌂..⚠..◆??|..P..●...?|~~....⚠...|~~~..◆..⌂.", "~~~~..◆.??|~⌂.~~⚠.??|..P.~~●...|.⚠...~~~◆.|..◆...~~⌂." };
 
     public Nexus3Form()
     {
-        Text = "NEXUS 6.0  //  EXPANSIÓN DIMENSIONAL";
+        Text = "NEXUS  //  UMBRAL DIMENSIONAL";
         MinimumSize = new Size(950, 660);
         Size = new Size(1250, 820);
         StartPosition = FormStartPosition.CenterScreen;
@@ -193,7 +196,7 @@ public sealed class Nexus3Form : Form
         page = new Panel { Dock = DockStyle.Fill, BackColor = bg, AutoScroll = true, Padding = new Padding(30, 22, 30, 25) };
         Controls.Add(page); Controls.Add(bottom); Controls.Add(top); Controls.Add(nav);
         var logo = Label("N E X U S", 24, true, cyan); logo.Dock = DockStyle.Top; logo.Height = 60;
-        var caption = Label("SISTEMA DIMENSIONAL  /  V6.0", 9, false, muted); caption.Dock = DockStyle.Top; caption.Height = 62;
+        var caption = Label("UMBRAL DIMENSIONAL", 9, false, muted); caption.Dock = DockStyle.Top; caption.Height = 62;
         var menu = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         (string, Action)[] actions = { ("⌂   PANEL PRINCIPAL", Home), ("◈   PERFIL DEL CADETE", Profile), ("◇   EXPLORACIÓN", Explore), ("⚠   ANOMALÍAS IRIS", Anomalies), ("▦   CARTOGRAFÍA", Cartography), ("✦   MISIONES Y LOGROS", Missions), ("◆   INVENTARIO", Inventory), ("▣   TIENDA IRIS", Shop), ("♫   MÚSICA", MusicSettings), ("⚡   RECARGAR ENERGÍA", Recharge), ("☷   BITÁCORA", History), ("◉   ANIMACIONES", ToggleAnimations), ("ⓘ   ACERCA DE", About) };
         int y = 0;
@@ -302,7 +305,7 @@ public sealed class Nexus3Form : Form
         Add(Button(player == null ? "CREAR PERFIL DE EXPLORADOR" : "INICIAR EXPLORACIÓN", player == null ? Profile : Explore, true));
         Info("ESTADO DE LA MISIÓN", player == null ? "No hay explorador registrado. Crea un perfil para comenzar." :
             "CADETE: " + player.Nombre + "    EDAD: " + player.Edad + "\nENERGÍA: " + player.Energia + "%    ESTABILIDAD: " + player.Estabilidad + "%    INTERFERENCIA: " + anomaly.NivelInterferencia + "%", 125);
-        Info("UNIVERSO IRIS", "02 realidades: Valle de Cristal y Sector Abisal.\nExplora, analiza anomalías y mantén tu energía vital.", 125);
+        Info("UNIVERSO IRIS", "Cinco sectores IRIS. Estabiliza relés para desbloquear portales y reúne cristales para ampliar tu arsenal.", 125);
         Add(Button("VER MISIONES Y LOGROS  ★", Missions, true));
         Add(Button("INVENTARIO Y CRISTALES  ◆", Inventory));
         Info("RECURSOS", "Cristales disponibles: " + save.Crystals + "   •   Mejoras de energía: " + save.EnergyUpgrade + "   •   Mejoras de estabilidad: " + save.StabilityUpgrade, 100);
@@ -348,25 +351,7 @@ public sealed class Nexus3Form : Form
     void Explore()
     {
         if (!RequirePlayer()) return;
-        Screen("Exploración dimensional", "Elige una realidad para iniciar una inmersión.");
-        Hero("PORTALES DIMENSIONALES", "SECTORES IRIS-07 E IRIS-12   /   DOS REALIDADES DISPONIBLES");
-        Info("RECURSOS DEL CADETE", "Energía: " + player!.Energia + "%     Estabilidad: " + player.Estabilidad +
-            "%\nCada inmersión consume 15 de energía y 5 de estabilidad.", 118);
-        for (int i = worlds.Length - 1; i >= 0; i--)
-        {
-            int selected = i;
-            var c = Card(118);
-            var title = Label(worlds[i], 15, true, cyan); title.Dock = DockStyle.Top; title.Height = 42;
-            var btn = Button("INICIAR INMERSIÓN", () => {
-                if (player!.Energia < 20) { MessageBox.Show("Energía insuficiente. Recarga antes de explorar."); return; }
-                player.ModificarEnergia(-Math.Max(5, 15 - save.EnergyUpgrade * 2)); player.ModificarEstabilidad(-Math.Max(1, 5 - save.StabilityUpgrade));
-                if (rng.Next(100) < 35) { save.Crystals += 2; MessageBox.Show("¡Hallazgo dimensional! Has conseguido 2 cristales.", "NEXUS"); }
-                exploredMissions++; Award(20, "Inmersión en " + worlds[selected]);
-                MessageBox.Show("Inmersión completada en " + worlds[selected] + "\nEnergía: " + player.Energia + "%\nEstabilidad: " + player.Estabilidad + "%", "NEXUS");
-                Explore();
-            }, true);
-            c.Controls.Add(btn); c.Controls.Add(title); Add(c);
-        }
+        Cartography();
     }
 
     void Anomalies()
@@ -379,8 +364,7 @@ public sealed class Nexus3Form : Form
         Add(Button("ANALIZAR E INTERVENIR", () => {
             if (anomaly.NivelInterferencia == 0) { MessageBox.Show("Anomalía neutralizada."); return; }
             if (player.Energia < 15) { MessageBox.Show("Energía insuficiente."); return; }
-            using var encounter = new NexusEncounterForm(anomaly.NivelInterferencia >= 25);
-            if (encounter.ShowDialog(this) != DialogResult.OK) return;
+            if (!RunDefense(anomaly.NivelInterferencia >= 25 ? 2 : 1, false, 0)) return;
             player.ModificarEnergia(-10);
             anomaly.ReducirInterferencia(15);
             save.Interventions++;
@@ -391,18 +375,59 @@ public sealed class Nexus3Form : Form
 
     void Cartography()
     {
-        Screen("Cartografía dimensional", "Explora mundos 2D de 40 × 30 casillas con cámara de seguimiento y minimapa.");
-        Hero("ATLAS DIMENSIONAL", "MAPAS INTERACTIVOS   /   ESCÁNER DE RIESGOS");
-        Add(Button("IRIS-07  /  VALLE DE CRISTAL", () => OpenMap(0), true));
-        Add(Button("IRIS-12  /  SECTOR ABISAL", () => OpenMap(1), true));
-        Info("CONTROLES", "WASD / Flechas: mover    E / Espacio: recoger cristales o resolver riesgos\nESC: volver al centro IRIS. El agua bloquea el movimiento.", 120);
+        Screen("Cartografía dimensional", "Recolecta cristales, estabiliza los relés y abre los portales.");
+        for (int i = 0; i < worlds.Length; i++)
+        {
+            int index = i;
+            bool open = NexusCampaign.IsOpen(save, index);
+            int cleared = NexusCampaign.Cleared(save, index);
+            int goal = NexusCampaign.MissionGoal(index);
+            string requirement = index == 2 ? "Gana una defensa en el Valle o en el Sector Abisal." :
+                index >= 3 ? $"Estabiliza dos relés en {NexusCampaign.Regions[index - 1].Name}." : "";
+            string detail = open ? $"{NexusCampaign.Regions[index].Brief}\nRelés: {cleared} · Objetivo: {goal}" : requirement;
+            var card = Card(116);
+            var button = Button(open ? "ENTRAR AL SECTOR" : "BLOQUEADO", () => OpenMap(index), true);
+            button.Dock = DockStyle.Right;
+            button.Width = 155;
+            button.Enabled = open;
+            var title = Label(worlds[index].ToUpperInvariant(), 14, true, cyan);
+            title.Dock = DockStyle.Top;
+            title.Height = 34;
+            var description = Label(detail, 10, false, muted);
+            description.Dock = DockStyle.Fill;
+            var briefing = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 0, 8, 0) };
+            briefing.Controls.Add(description);
+            briefing.Controls.Add(title);
+            card.Controls.Add(briefing);
+            card.Controls.Add(button);
+            Add(card);
+        }
+        Info("CONTROLES", "WASD / Flechas: mover   E / Espacio: interactuar   Esc: volver a IRIS", 90);
+    }
+
+    bool RunDefense(int tier, bool boss, int returnTrack)
+    {
+        ChangeTrack(2);
+        try
+        {
+            using var encounter = new NexusEncounterForm(tier, save, boss);
+            return encounter.ShowDialog(Form.ActiveForm ?? this) == DialogResult.OK;
+        }
+        finally { ChangeTrack(returnTrack); }
+    }
+
+    void ChangeTrack(int track)
+    {
+        try { music.Set(save.MusicEnabled, save.MusicVolume, track); }
+        catch (Exception ex) { status.Text = "Audio: " + ex.Message; }
     }
 
     void OpenMap(int index)
     {
         if (!RequirePlayer()) return;
+        if (!NexusCampaign.IsOpen(save, index)) return;
         // Clear already collected crystals and resolved risks before launching the level.
-        var lines = NexusWorld.Generate(index, maps[index]).Split('|');
+        var lines = NexusWorld.Generate(index, index < maps.Length ? maps[index] : "").Split('|');
         for (int y = 0; y < lines.Length; y++)
         {
             char[] chars = lines[y].ToCharArray();
@@ -425,31 +450,39 @@ public sealed class Nexus3Form : Form
                     if (!save.CollectedCrystals.Add(key)) return false;
                     save.Crystals += 3;
                     if (save.ScannedCells.Add(key)) scannedSectors++;
-                    Award(15, "Cristal recogido en IRIS-" + (index == 0 ? "07" : "12") + " (" + x + "," + y + ")");
+                    Award(15, "Cristal recogido en " + NexusCampaign.Regions[index].Code + " (" + x + "," + y + ")");
                     return true;
                 }
                 if (symbol == '⚠')
                 {
-                    if (player == null || player.Energia < 10)
-                    {
-                        MessageBox.Show("Necesitas al menos 10 puntos de energía para resolver este riesgo.", "NEXUS");
-                        return false;
-                    }
-                    if (!save.ResolvedRisks.Add(key)) return false;
-                    player.ModificarEnergia(-10);
-                    player.ModificarEstabilidad(5);
+                    int cost = DefenseCost();
+                    if (player == null || player.Energia < cost || !save.ResolvedRisks.Add(key)) return false;
+                    player.ModificarEnergia(-cost);
+                    player.ModificarEstabilidad(3 + save.StabilityUpgrade);
                     save.Interventions++;
-                    Award(25, "Riesgo estabilizado en IRIS-" + (index == 0 ? "07" : "12") + " (" + x + "," + y + ")");
+                    save.Crystals += index + 2;
+                    bool missionComplete = NexusCampaign.Cleared(save, index) == NexusCampaign.MissionGoal(index);
+                    if (missionComplete) exploredMissions++;
+                    Award(25 + index * 8 + (missionComplete ? 40 : 0),
+                        (missionComplete ? "Sector asegurado en " : "Relé estabilizado en ") + NexusCampaign.Regions[index].Code);
+                    if (missionComplete && index == worlds.Length - 1)
+                        MessageBox.Show(Form.ActiveForm, "El Glaciar del Umbral está asegurado. Completaste la campaña dimensional.", "NEXUS / MISIÓN CUMPLIDA");
                     return true;
                 }
                 return false;
             },
             () => "◆ " + save.Crystals + " cristales    ⚡ " + player!.Energia +
-                  "% energía    ★ " + save.Experience + " XP",
-            symbol => symbol != '⚠' || player!.Energia >= 10);
-        adventure.ShowDialog(this);
+                  "% energía    ★ " + save.Experience + " XP    •    Relés " +
+                  NexusCampaign.Cleared(save, index) + "/" + NexusCampaign.MissionGoal(index),
+            symbol => symbol != '⚠' || player!.Energia >= DefenseCost(),
+            (x, y) => RunDefense(index + 1, index == 4 && x == 33 && y == 25, 1));
+        ChangeTrack(1);
+        try { adventure.ShowDialog(this); }
+        finally { ChangeTrack(0); }
         Cartography();
     }
+
+    int DefenseCost() => 10 - save.EnergyUpgrade;
 
     void Recharge()
     {
@@ -580,6 +613,8 @@ public sealed class Nexus3Form : Form
     {
         if (MessageBox.Show("¿Iniciar desde cero? Se reemplazará la partida guardada.", "NEXUS",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        try { NexusProgress.Reset(); }
+        catch (Exception ex) { MessageBox.Show("No se pudo reiniciar el guardado: " + ex.Message); return; }
         player = null;
         anomaly = new Anomalia("Interferencia Cuántica IRIS", 40);
         exploredMissions = 0; scannedSectors = 0;
@@ -588,9 +623,9 @@ public sealed class Nexus3Form : Form
         save.Experience = 0; save.Missions = 0; save.Scans = 0;
         save.Interventions = 0; save.RechargeCount = 0; save.Crystals = 0;
         save.EnergyUpgrade = 0; save.StabilityUpgrade = 0;
+        save.ArmorUpgrade = 0; save.CapacitorUpgrade = 0;
+        save.UnlockedWeapons = new() { 0 };
         save.ScannedCells.Clear(); save.CollectedCrystals.Clear(); save.ResolvedRisks.Clear(); save.Achievements.Clear();
-        try { NexusProgress.Reset(); }
-        catch (Exception ex) { MessageBox.Show("No se pudo reiniciar el guardado: " + ex.Message); return; }
         Profile();
     }
 
@@ -601,6 +636,8 @@ public sealed class Nexus3Form : Form
         Info("◆ CRISTALES DISPONIBLES", save.Crystals + " cristales\nRecolecta cristales en los mapas o durante inmersiones.", 120);
         Info("EQUIPAMIENTO", "Módulo de energía: nivel " + save.EnergyUpgrade +
             "\nEstabilizador dimensional: nivel " + save.StabilityUpgrade, 120);
+        Info("ARSENAL", string.Join("\n", save.UnlockedWeapons.Order().Select(id => NexusCampaign.Weapons[id].Name)) +
+            $"\nBlindaje: nv. {save.ArmorUpgrade} · Cargador: nv. {save.CapacitorUpgrade}", 160);
         Add(Button("IR A LA TIENDA DE MEJORAS", Shop, true));
         Add(Button("ABRIR CARTOGRAFÍA", Cartography));
     }
@@ -609,14 +646,53 @@ public sealed class Nexus3Form : Form
     {
         Screen("Tienda IRIS", "Intercambia cristales por mejoras permanentes.");
         Info("SALDO DISPONIBLE", "◆ " + save.Crystals + " cristales", 90);
-        Info("MÓDULO DE ENERGÍA", "Costo: 5 cristales por nivel. Reduce el consumo de energía por inmersión. Máximo nivel 5.", 120);
+        Info("MÓDULO DE ENERGÍA", "Costo: 5 cristales por nivel. Reduce en 1 el costo de energía de cada defensa de relé. Máximo nivel 5.", 120);
         Add(Button("MEJORAR ENERGÍA  /  5 ◆", () => BuyUpgrade(true), true));
-        Info("ESTABILIZADOR", "Costo: 5 cristales por nivel. Reduce la pérdida de estabilidad. Máximo nivel 5.", 120);
+        Info("ESTABILIZADOR", "Costo: 5 cristales por nivel. Aumenta en 1 la estabilidad recuperada tras cada defensa de relé. Máximo nivel 5.", 120);
         Add(Button("MEJORAR ESTABILIDAD  /  5 ◆", () => BuyUpgrade(false), true));
+        Info("MÓDULOS DE COMBATE", $"Blindaje nv. {save.ArmorUpgrade}/3 (+20 por nivel) · Cargador nv. {save.CapacitorUpgrade}/3 (+1 por arma y nivel)", 100);
+        Add(Button("REFORZAR BLINDAJE  /  6 ◆", () => BuyCombatUpgrade(true)));
+        Add(Button("AMPLIAR CARGADORES  /  5 ◆", () => BuyCombatUpgrade(false)));
+        for (int id = 1; id < NexusCampaign.Weapons.Length; id++)
+        {
+            int index = id;
+            var weapon = NexusCampaign.Weapons[id];
+            Info(weapon.Name, weapon.Description, 90);
+            bool owned = save.UnlockedWeapons.Contains(id);
+            var button = Button(owned ? "EN EL ARSENAL" : $"COMPRAR  /  {weapon.Cost} ◆", () => BuyWeapon(index));
+            button.Enabled = !owned;
+            Add(button);
+        }
+
+    }
+
+    void BuyWeapon(int index)
+    {
+        if (!RequirePlayer() || save.UnlockedWeapons.Contains(index)) return;
+        var weapon = NexusCampaign.Weapons[index];
+        if (save.Crystals < weapon.Cost) { MessageBox.Show("Cristales insuficientes."); return; }
+        save.Crystals -= weapon.Cost;
+        save.UnlockedWeapons.Add(index);
+        Log("Arma desbloqueada: " + weapon.Name);
+        Shop();
+    }
+
+    void BuyCombatUpgrade(bool armor)
+    {
+        if (!RequirePlayer()) return;
+        int level = armor ? save.ArmorUpgrade : save.CapacitorUpgrade;
+        int cost = armor ? 6 : 5;
+        if (level >= 3) { MessageBox.Show("Esta mejora ya está al máximo."); return; }
+        if (save.Crystals < cost) { MessageBox.Show("Cristales insuficientes."); return; }
+        save.Crystals -= cost;
+        if (armor) save.ArmorUpgrade++; else save.CapacitorUpgrade++;
+        Log(armor ? "Blindaje reforzado" : "Cargadores ampliados");
+        Shop();
     }
 
     void BuyUpgrade(bool energy)
     {
+        if (!RequirePlayer()) return;
         int level = energy ? save.EnergyUpgrade : save.StabilityUpgrade;
         if (level >= 5) { MessageBox.Show("Esta mejora ya está al nivel máximo."); return; }
         if (save.Crystals < 5) { MessageBox.Show("Necesitas al menos 5 cristales."); return; }
@@ -652,8 +728,8 @@ public sealed class Nexus3Form : Form
 
     void About()
     {
-        Screen("Acerca de NEXUS", "Edición 5.0 de la interfaz dimensional.");
-        Hero("NEXUS 5.0", "CENTRO DE CONTROL IRIS   /   INTERFAZ DE EXPLORACIÓN");
-        Info("ARQUITECTURA", "Windows Forms en C# y .NET 10. Reutiliza las entidades originales Explorador y Anomalia.\nGuardado automático en AppData local. La aplicación de consola original permanece sin modificaciones. Atajos: Ctrl+1 a Ctrl+5 para navegar, Ctrl+L para la bitácora.", 145);
+        Screen("Acerca de NEXUS", "Campaña Umbral Dimensional.");
+        Hero("NEXUS", "UMBRAL DIMENSIONAL");
+        Info("ARQUITECTURA", "Windows Forms en C# y .NET 8. Reutiliza las entidades originales Explorador y Anomalia.\nGuardado automático en AppData local. La aplicación de consola original permanece sin modificaciones. Atajos: Ctrl+1 a Ctrl+5 para navegar, Ctrl+L para la bitácora.", 145);
     }
 }

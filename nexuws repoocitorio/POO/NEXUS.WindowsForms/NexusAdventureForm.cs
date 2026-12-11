@@ -21,6 +21,8 @@ public sealed class NexusAdventureForm : Form
 
     private readonly string[] rows;
     private readonly int world;
+    private readonly NexusTerrain terrain;
+    private readonly Func<int, int, bool> defend;
     private readonly Func<int, int, char, bool> interact;
     private readonly Func<string> hud;
     private readonly GameSurface surface = new() { Dock = DockStyle.Fill };
@@ -32,24 +34,27 @@ public sealed class NexusAdventureForm : Form
     };
     private int px = 2, py = 2;
     private int tick;
+    private int lastActionTick = -20;
     private int facing;
     private int movedAt = -20;
     private readonly Func<char, bool> canInteract;
     private readonly Bitmap[] explorer = LoadExplorer();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 50 };
     private const int Tile = 76;
-    private int viewColumns = 13;
-    private int viewRows = 8;
+    private int viewColumns = 11;
+    private int viewRows = 7;
     private bool showMiniMap = true;
 
-    public NexusAdventureForm(int world, string map, Func<int, int, char, bool> interact, Func<string> hud, Func<char, bool> canInteract)
+    public NexusAdventureForm(int world, string map, Func<int, int, char, bool> interact, Func<string> hud, Func<char, bool> canInteract, Func<int, int, bool> defend)
     {
         this.world = world;
+        this.defend = defend;
+        terrain = new NexusTerrain(NexusCampaign.Regions[world], world);
         this.interact = interact;
         this.hud = hud;
         this.canInteract = canInteract;
         rows = map.Split('|');
-        Text = "NEXUS 7.0  //  PROTOCOLO DE SUPERVIVENCIA  //  IRIS-" + (world == 0 ? "07" : "12");
+        Text = "NEXUS  /  " + NexusCampaign.Regions[world].Title;
         Size = new Size(1220, 820);
         MinimumSize = new Size(820, 550);
         StartPosition = FormStartPosition.CenterParent;
@@ -63,6 +68,7 @@ public sealed class NexusAdventureForm : Form
         Disposed += (_, _) =>
         {
             timer.Dispose();
+            terrain.Dispose();
             foreach (var sprite in explorer) sprite.Dispose();
         };
         KeyDown += OnKey;
@@ -83,7 +89,14 @@ public sealed class NexusAdventureForm : Form
             case Keys.S: case Keys.Down: dy = 1; break;
             case Keys.A: case Keys.Left: dx = -1; break;
             case Keys.D: case Keys.Right: dx = 1; break;
-            case Keys.E: case Keys.Space: Interact(); e.SuppressKeyPress = true; return;
+            case Keys.E: case Keys.Space:
+                if (tick - lastActionTick >= 5)
+                {
+                    Interact();
+                    lastActionTick = tick;
+                }
+                e.SuppressKeyPress = true;
+                return;
             case Keys.M: showMiniMap = !showMiniMap; surface.Invalidate(); UpdateInfo(showMiniMap ? "Minimapa activado." : "Minimapa oculto."); return;
             case Keys.Oemplus: case Keys.Add: ChangeZoom(-1); return;
             case Keys.OemMinus: case Keys.Subtract: ChangeZoom(1); return;
@@ -125,15 +138,14 @@ public sealed class NexusAdventureForm : Form
         }
         if (!canInteract(current))
         {
-            UpdateInfo("Necesitas 10 puntos de energía para resolver este riesgo.");
+            UpdateInfo("Energía insuficiente. Recarga en el centro IRIS.");
             return;
         }
 
-        using Form activity = current == '◆' ? new NexusMiningForm() : new NexusEncounterForm(world == 1);
         timer.Stop();
         try
         {
-            if (activity.ShowDialog(this) != DialogResult.OK)
+            if (!(current == '◆' ? Mine() : defend(px, py)))
             {
                 UpdateInfo(current == '◆' ? "Veta pendiente. Puedes volver a extraerla." :
                     "Riesgo pendiente. Puedes volver a intentarlo.");
@@ -147,10 +159,16 @@ public sealed class NexusAdventureForm : Form
             var chars = rows[py].ToCharArray();
             chars[px] = '.';
             rows[py] = new string(chars);
-            UpdateInfo(current == '◆' ? "Cristales recolectados. ¡Buen trabajo!" :
-                "Riesgo estabilizado. Zona segura.");
+            UpdateInfo(current == '◆' ? "Veta agotada. Cristales añadidos al inventario." :
+                "Relé asegurado. Consulta el atlas al regresar al centro IRIS.");
         }
         surface.Invalidate();
+    }
+
+    private bool Mine()
+    {
+        using var activity = new NexusMiningForm();
+        return activity.ShowDialog(this) == DialogResult.OK;
     }
 
     private void UpdateInfo(string message) => info.Text =
@@ -166,6 +184,7 @@ public sealed class NexusAdventureForm : Form
         using var backdrop = new SolidBrush(Color.FromArgb(220, 5, 18, 34));
         using var land = new SolidBrush(Color.FromArgb(43, 105, 105));
         using var water = new SolidBrush(Color.FromArgb(24, 70, 145));
+        using var rock = new SolidBrush(Color.FromArgb(62, 67, 79));
         using var hazard = new SolidBrush(Color.FromArgb(238, 102, 82));
         using var gem = new SolidBrush(Color.FromArgb(80, 236, 251));
         g.FillRectangle(backdrop, left - 8, top - 8, NexusWorld.Width * cell + 16, NexusWorld.Height * cell + 30);
@@ -173,12 +192,12 @@ public sealed class NexusAdventureForm : Form
         for (int x = 0; x < NexusWorld.Width; x++)
         {
             char c = At(x, y);
-            g.FillRectangle(c == '~' ? water : c == '⚠' ? hazard : c == '◆' ? gem : land,
+            g.FillRectangle(c == '~' ? water : c == '#' ? rock : c == '⚠' ? hazard : c == '◆' ? gem : land,
                 left + x * cell, top + y * cell, cell, cell);
         }
         g.FillEllipse(Brushes.White, left + px * cell - 3, top + py * cell - 3, 10, 10);
         using var font = new Font("Segoe UI", 9, FontStyle.Bold);
-        g.DrawString("IRIS  /  MAPA 40 × 30", font, Brushes.White, left, top + NexusWorld.Height * cell + 3);
+        g.DrawString(NexusCampaign.Regions[world].Code + "  /  MAPA 40 × 30", font, Brushes.White, left, top + NexusWorld.Height * cell + 3);
     }
 
     private static Bitmap[] LoadExplorer()
@@ -229,13 +248,6 @@ public sealed class NexusAdventureForm : Form
         g.TranslateTransform(ox, oy);
         g.ScaleTransform(scale, scale);
 
-        using var ground = new SolidBrush(world == 0 ? Color.FromArgb(24, 55, 60) : Color.FromArgb(28, 36, 67));
-        using var alternate = new SolidBrush(world == 0 ? Color.FromArgb(31, 66, 65) : Color.FromArgb(36, 43, 77));
-        using var water = new SolidBrush(Color.FromArgb(17, 70, 116));
-        using var unknown = new SolidBrush(Color.FromArgb(12, 22, 36));
-        using var border = new Pen(Color.FromArgb(55, 106, 130), 1);
-        using var waterLine = new Pen(Color.FromArgb(63, 162, 214), 2);
-        using var rock = new SolidBrush(Color.FromArgb(66, 87, 102));
         using var crystal = new SolidBrush(Color.FromArgb(60, 239, 255));
         using var danger = new SolidBrush(Color.FromArgb(247, 92, 70));
         using var baseBrush = new SolidBrush(Color.FromArgb(120, 196, 145));
@@ -248,26 +260,7 @@ public sealed class NexusAdventureForm : Form
             char c = At(wx, wy);
             int left = x * Tile, top = y * Tile;
             var rect = new Rectangle(left, top, Tile, Tile);
-            g.FillRectangle(c == '~' ? water : c == '?' ? unknown : (x + y) % 2 == 0 ? ground : alternate, rect);
-            if (world == 1) g.DrawRectangle(border, rect);
-            using (var shade = new LinearGradientBrush(rect, Color.FromArgb(28, 180, 210, 190), Color.FromArgb(45, 0, 0, 0), 65f)) g.FillRectangle(shade, rect);
-            if (c == '#') { using var obstacle = new SolidBrush(Color.FromArgb(78, 93, 108)); g.FillPolygon(obstacle, new Point[] { new(left+7, top+60), new(left+22, top+12), new(left+55, top+8), new(left+69, top+58) }); }
-            // Fixed geometric details create a textured terrain without external image assets.
-            int seed = (wx * 37 + wy * 53 + world * 19) % 37;
-            if (c != '~' && c != '?')
-            {
-                g.FillEllipse(rock, left + 8 + seed % 15, top + 10 + seed % 19, 7, 5);
-                g.FillEllipse(rock, left + 40 + seed % 9, top + 49, 11, 6);
-                if (seed % 5 == 0 && c == '.') { using var foliage = new SolidBrush(world == 0 ? Color.FromArgb(38, 142, 114) : Color.FromArgb(70, 88, 157)); g.FillEllipse(Brushes.Black,left+12,top+42,38,16); g.FillEllipse(foliage,left+12,top+19,35,35); g.FillEllipse(foliage,left+27,top+12,28,31); }
-            }
-            if (c == '~')
-            {
-                for (int i = 0; i < 3; i++)
-                {
-                    int yy = top + 17 + i * 19 + (int)(2 * Math.Sin(tick * .07 + x + i));
-                    g.DrawArc(waterLine, left + 8, yy, 53, 12, 0, 180);
-                }
-            }
+            terrain.Draw(g, rect, c, wx, wy, tick, c == '~' && At(wx, wy - 1) != '~');
             if (c == '◆')
             {
                 Point[] gem = { new(left + 38, top + 11), new(left + 58, top + 36),
@@ -303,7 +296,32 @@ public sealed class NexusAdventureForm : Form
         float width = height * (float)sprite.Width / sprite.Height;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.DrawImage(sprite, cx - width / 2, cy + 28 - height + bob, width, height);
+        DrawAtmosphere(g, cols * Tile, count * Tile);
         g.ResetTransform();
         if (showMiniMap) DrawMiniMap(g);
     }
+    private void DrawAtmosphere(Graphics g, int width, int height)
+    {
+        var bounds = new Rectangle(0, 0, width, height);
+        Color mist = world switch
+        {
+            2 => Color.FromArgb(53, 154, 178, 151),
+            3 => Color.FromArgb(43, 190, 98, 47),
+            4 => Color.FromArgb(53, 187, 218, 241),
+            _ => Color.FromArgb(30, 148, 187, 206)
+        };
+        using var haze = new LinearGradientBrush(bounds, mist, Color.FromArgb(55, 3, 10, 24), 82f);
+        g.FillRectangle(haze, bounds);
+
+        using var particles = new SolidBrush(world == 3 ? Color.FromArgb(145, 255, 167, 68) :
+            Color.FromArgb(90, 210, 239, 249));
+        for (int i = 0; i < 27; i++)
+        {
+            int x = (i * 311 + tick * (i % 3 + 1)) % width;
+            int y = (i * 157 + tick * (world == 4 ? 2 : 1)) % height;
+            float size = 1 + i % 4;
+            g.FillEllipse(particles, x, y, size, size);
+        }
+    }
+
 }

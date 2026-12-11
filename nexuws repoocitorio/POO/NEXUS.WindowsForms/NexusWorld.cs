@@ -11,6 +11,7 @@ public static class NexusWorld
 
     public static string Generate(int world, string oldMap)
     {
+        if (world >= 2) return GenerateFrontier(world);
         var tiles = new char[Height, Width];
         var random = new Random(92026 + world * 131);
         for (int y = 0; y < Height; y++)
@@ -52,6 +53,41 @@ public static class NexusWorld
         {
             var line = new char[Width];
             for (int x = 0; x < Width; x++) line[x] = tiles[y, x];
+            result[y] = new string(line);
+        }
+        return string.Join("|", result);
+    }
+
+    private static string GenerateFrontier(int world)
+    {
+        var terrain = new char[Height, Width];
+        var random = new Random(12481 + world * 867);
+        for (int y = 0; y < Height; y++)
+        for (int x = 0; x < Width; x++)
+        {
+            double contour = Math.Sin(x * .31 + world + Math.Sin(y * .22)) +
+                Math.Cos(y * .4 - world * .7) + Math.Sin((x + y) * .13) * .55;
+            terrain[y, x] = contour > (world == 3 ? 1.02 : 1.12) ? '~' :
+                contour < -1.30 || random.NextDouble() < .07 ? '#' : '.';
+        }
+
+        // Three continuous routes connect the landing pad, deposits and defense relays.
+        int middleX = world == 2 ? 12 : world == 3 ? 18 : 24;
+        int middleY = 9 + 3 * (world - 2);
+        for (int x = 2; x <= 36; x++)
+            terrain[2, x] = terrain[middleY, x] = terrain[25, x] = '.';
+        for (int y = 2; y <= 25; y++)
+            terrain[y, 2] = terrain[y, middleX] = terrain[y, 36] = '.';
+
+        terrain[2, 5] = terrain[middleY, middleX + 2] = terrain[25, 9] = '◆';
+        terrain[2, middleX] = terrain[middleY, 36] = terrain[25, 33] = '⚠';
+        terrain[2, 3] = '⌂';
+
+        var result = new string[Height];
+        for (int y = 0; y < Height; y++)
+        {
+            var line = new char[Width];
+            for (int x = 0; x < Width; x++) line[x] = terrain[y, x];
             result[y] = new string(line);
         }
         return string.Join("|", result);

@@ -7,19 +7,30 @@ namespace NEXUS.WindowsForms;
 // Original ambient synthesizer loop generated locally. No copyrighted audio files needed.
 public sealed class NexusMusic : IDisposable
 {
+    private readonly Dictionary<int, short[]> tracks = new();
     private SoundPlayer? player;
+    private int currentTrack = -1;
     private MemoryStream? stream;
     public bool Enabled { get; private set; }
     public int Volume { get; private set; } = 65;
 
-    public void Set(bool enabled, int volume)
+    public void Set(bool enabled, int volume, int track = 0)
     {
+        volume = Math.Clamp(volume, 0, 100);
+        if (track == currentTrack && Enabled == enabled && Volume == volume &&
+            (player != null || !enabled || volume == 0)) return;
         Stop();
+        currentTrack = track;
         Enabled = enabled;
-        Volume = Math.Clamp(volume, 0, 100);
+        Volume = volume;
         if (!Enabled || Volume == 0) return;
-        const int rate = 22050, seconds = 8;
-        int samples = rate * seconds;
+        const int rate = NexusSoundtrack.Rate;
+        if (!tracks.TryGetValue(track, out var loop))
+        {
+            loop = NexusSoundtrack.Render(track);
+            tracks.Add(track, loop);
+        }
+        int samples = loop.Length;
         stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true))
         {
@@ -30,17 +41,9 @@ public sealed class NexusMusic : IDisposable
             writer.Write(rate); writer.Write(rate * 2); writer.Write((short)2); writer.Write((short)16);
             writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));
             writer.Write(samples * 2);
-            for (int i = 0; i < samples; i++)
-            {
-                double t = (double)i / rate;
-                double fade = Math.Min(1, Math.Min(t / .6, (seconds - t) / .6));
-                double wave = Math.Sin(2 * Math.PI * 110 * t) * .40 +
-                              Math.Sin(2 * Math.PI * 164.81 * t) * .25 +
-                              Math.Sin(2 * Math.PI * 220 * t) * .20 +
-                              Math.Sin(2 * Math.PI * .125 * t) * Math.Sin(2 * Math.PI * 329.63 * t) * .10;
-                short value = (short)Math.Clamp(wave * fade * (Volume / 100.0) * 28000, -32767, 32767);
-                writer.Write(value);
-            }
+            foreach (short sample in loop)
+                writer.Write((short)(sample * Volume / 100));
+
         }
         stream.Position = 0;
         player = new SoundPlayer(stream);

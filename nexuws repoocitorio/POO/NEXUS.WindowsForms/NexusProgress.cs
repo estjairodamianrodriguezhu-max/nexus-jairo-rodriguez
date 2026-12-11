@@ -22,6 +22,9 @@ public sealed class NexusSave
     public int Crystals { get; set; }
     public int EnergyUpgrade { get; set; }
     public int StabilityUpgrade { get; set; }
+    public int ArmorUpgrade { get; set; }
+    public int CapacitorUpgrade { get; set; }
+    public HashSet<int> UnlockedWeapons { get; set; } = new() { 0 };
     public bool MusicEnabled { get; set; } = true;
     public int MusicVolume { get; set; } = 30;
     public HashSet<string> CollectedCrystals { get; set; } = new();
@@ -43,10 +46,10 @@ public static class NexusProgress
     public static (string id, string title, string detail, int goal, int current, int reward)[] Missions(NexusSave data)
         => new[]
         {
-            ("first", "Primer salto", "Completa 1 inmersión", 1, data.Missions, 60),
+            ("first", "Primer salto", "Asegura 1 sector", 1, data.Missions, 60),
             ("scout", "Cartógrafo IRIS", "Escanea 5 sectores diferentes", 5, data.ScannedCells.Count, 80),
             ("stabilize", "Estabilizador", "Interviene 3 veces en anomalías", 3, data.Interventions, 100),
-            ("veteran", "Veterano dimensional", "Completa 5 inmersiones", 5, data.Missions, 140)
+            ("veteran", "Veterano dimensional", "Asegura los 5 sectores", 5, data.Missions, 140)
         };
 
     public static string[] NewAchievements(NexusSave data)
@@ -63,9 +66,8 @@ public static class NexusProgress
         return unlocked.ToArray();
     }
 
-    private static string ConnectionString =>
-        Environment.GetEnvironmentVariable("NEXUS_SQL_CONNECTION")
-        ?? @"Server=DESKTOP-KU1KKQB\MSSQLSERVER03;Database=NEXUS;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Connection Timeout=5";
+    private static string? SqlConfiguration => Environment.GetEnvironmentVariable("NEXUS_SQL_CONNECTION");
+    private static string ConnectionString => SqlConfiguration!;
 
     private static void EnsureDatabase()
     {
@@ -105,6 +107,13 @@ END";
 
     public static NexusSave? Load()
     {
+        if (File.Exists(SavePath))
+        {
+            var local = JsonSerializer.Deserialize<NexusSave>(File.ReadAllText(SavePath));
+            return local == null || string.IsNullOrWhiteSpace(local.PlayerName) ? null : Normalize(local);
+        }
+
+        if (string.IsNullOrWhiteSpace(SqlConfiguration)) return null;
         try
         {
             EnsureDatabase();
@@ -125,9 +134,7 @@ END";
             // If SQL Server is temporarily unavailable, keep the local backup usable.
         }
 
-        if (!File.Exists(SavePath)) return null;
-        var local = JsonSerializer.Deserialize<NexusSave>(File.ReadAllText(SavePath));
-        return local == null || string.IsNullOrWhiteSpace(local.PlayerName) ? null : Normalize(local);
+        return null;
     }
 
     private static NexusSave Normalize(NexusSave data)
@@ -144,6 +151,11 @@ END";
         data.Crystals = Math.Max(0, data.Crystals);
         data.EnergyUpgrade = Math.Clamp(data.EnergyUpgrade, 0, 5);
         data.StabilityUpgrade = Math.Clamp(data.StabilityUpgrade, 0, 5);
+        data.ArmorUpgrade = Math.Clamp(data.ArmorUpgrade, 0, 3);
+        data.CapacitorUpgrade = Math.Clamp(data.CapacitorUpgrade, 0, 3);
+        data.UnlockedWeapons ??= new();
+        data.UnlockedWeapons.RemoveWhere(id => id < 0 || id >= NexusCampaign.Weapons.Length);
+        data.UnlockedWeapons.Add(0);
         data.MusicVolume = Math.Clamp(data.MusicVolume, 0, 100);
         data.CollectedCrystals ??= new();
         data.ResolvedRisks ??= new();
@@ -162,6 +174,7 @@ END";
         File.WriteAllText(temp, json);
         File.Move(temp, SavePath, true);
 
+        if (string.IsNullOrWhiteSpace(SqlConfiguration)) return;
         EnsureDatabase();
         using var connection = new Microsoft.Data.SqlClient.SqlConnection(ConnectionString);
         connection.Open();
@@ -207,6 +220,11 @@ END";
 
     public static void Reset()
     {
+        if (string.IsNullOrWhiteSpace(SqlConfiguration))
+        {
+            File.Delete(SavePath);
+            return;
+        }
         var current = Load();
         EnsureDatabase();
         using (var connection = new Microsoft.Data.SqlClient.SqlConnection(ConnectionString))
