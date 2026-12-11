@@ -19,9 +19,9 @@ public sealed class Nexus3Form : Form
             UpdateStyles();
         }
     }
-    readonly Color bg = Color.FromArgb(6, 12, 27);
-    readonly Color surface = Color.FromArgb(16, 31, 53);
-    readonly Color cyan = Color.FromArgb(57, 222, 244);
+    readonly Color bg = Color.FromArgb(11, 14, 34);
+    readonly Color surface = Color.FromArgb(22, 31, 58);
+    readonly Color cyan = Color.FromArgb(99, 247, 223);
     readonly Color muted = Color.FromArgb(167, 191, 214);
     readonly System.Windows.Forms.Timer animation = new() { Interval = 65 };
     readonly Random rng = new();
@@ -61,7 +61,11 @@ public sealed class Nexus3Form : Form
         save.Scans = scannedSectors;
         save.Log = new System.Collections.Generic.List<string>(history);
         try { NexusProgress.Save(save); }
-        catch (Exception ex) { status.Text = "⚠ No se pudo guardar la partida: " + ex.Message; }
+        catch (Exception ex)
+        {
+            if (status is { IsDisposed: false }) status.Text = "⚠ No se pudo guardar la partida: " + ex.Message;
+            else MessageBox.Show("No se pudo guardar la partida: " + ex.Message, "NEXUS");
+        }
     }
 
     void Award(int xp, string reason)
@@ -124,7 +128,7 @@ public sealed class Nexus3Form : Form
         KeyPreview = true;
         KeyDown += (_, e) =>
         {
-            if (progress < 100) return;
+            if (progress < 100 || page == null || page.IsDisposed) return;
             if (e.Control && e.KeyCode == Keys.D1) { Home(); e.SuppressKeyPress = true; }
             else if (e.Control && e.KeyCode == Keys.D2) { Profile(); e.SuppressKeyPress = true; }
             else if (e.Control && e.KeyCode == Keys.D3) { Explore(); e.SuppressKeyPress = true; }
@@ -141,7 +145,7 @@ public sealed class Nexus3Form : Form
             {
                 progress = Math.Min(100, progress + rng.Next(2, 6));
                 if (splashBar != null && !splashBar.IsDisposed) splashBar.Value = progress;
-                if (progress == 100) { Build(); Welcome(); }
+                if (progress == 100) Welcome();
             }
         };
         Shown += (_, _) => { Restore(); Splash(); animation.Start(); try { music.Set(save.MusicEnabled, save.MusicVolume); } catch (Exception ex) { MessageBox.Show("No se pudo iniciar el audio: " + ex.Message); } };
@@ -154,11 +158,11 @@ public sealed class Nexus3Form : Form
     Button Button(string title, Action action, bool primary = false)
     {
         var b = new Button { Text = title, Dock = DockStyle.Top, Height = 49, Margin = new Padding(0, 0, 0, 11), Cursor = Cursors.Hand,
-            FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI Semibold", 10, FontStyle.Bold), BackColor = primary ? cyan : Color.FromArgb(28, 49, 74), ForeColor = primary ? bg : Color.White };
+            FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI Semibold", 10, FontStyle.Bold), BackColor = primary ? cyan : Color.FromArgb(37, 43, 79), ForeColor = primary ? bg : Color.White };
         b.FlatAppearance.BorderSize = primary ? 0 : 1;
         b.FlatAppearance.BorderColor = Color.FromArgb(50, 97, 128);
-        b.MouseEnter += (_, _) => b.BackColor = primary ? Color.FromArgb(139, 245, 255) : Color.FromArgb(43, 75, 104);
-        b.MouseLeave += (_, _) => b.BackColor = primary ? cyan : Color.FromArgb(28, 49, 74);
+        b.MouseEnter += (_, _) => b.BackColor = primary ? Color.FromArgb(139, 245, 255) : Color.FromArgb(64, 63, 117);
+        b.MouseLeave += (_, _) => b.BackColor = primary ? cyan : Color.FromArgb(37, 43, 79);
         b.Click += (_, _) => action();
         return b;
     }
@@ -189,16 +193,16 @@ public sealed class Nexus3Form : Form
 
     void Build()
     {
-        Controls.Clear();
-        var nav = new Panel { Dock = DockStyle.Left, Width = 252, BackColor = Color.FromArgb(10, 22, 40), Padding = new Padding(15, 23, 15, 15) };
+        ResetShell();
+        var nav = new Panel { Dock = DockStyle.Left, Width = 252, BackColor = Color.FromArgb(18, 22, 48), Padding = new Padding(15, 23, 15, 15) };
         var top = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = Color.FromArgb(12, 26, 45), Padding = new Padding(25, 20, 20, 8) };
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = Color.FromArgb(12, 26, 45), Padding = new Padding(17, 7, 0, 0) };
         page = new Panel { Dock = DockStyle.Fill, BackColor = bg, AutoScroll = true, Padding = new Padding(30, 22, 30, 25) };
         Controls.Add(page); Controls.Add(bottom); Controls.Add(top); Controls.Add(nav);
         var logo = Label("N E X U S", 24, true, cyan); logo.Dock = DockStyle.Top; logo.Height = 60;
-        var caption = Label("UMBRAL DIMENSIONAL", 9, false, muted); caption.Dock = DockStyle.Top; caption.Height = 62;
+        var caption = Label("UMBRAL DIMENSIONAL", 9, false, muted); caption.Dock = DockStyle.Top; caption.Height = 40;
         var menu = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-        (string, Action)[] actions = { ("⌂   PANEL PRINCIPAL", Home), ("◈   PERFIL DEL CADETE", Profile), ("◇   EXPLORACIÓN", Explore), ("⚠   ANOMALÍAS IRIS", Anomalies), ("▦   CARTOGRAFÍA", Cartography), ("✦   MISIONES Y LOGROS", Missions), ("◆   INVENTARIO", Inventory), ("▣   TIENDA IRIS", Shop), ("♫   MÚSICA", MusicSettings), ("⚡   RECARGAR ENERGÍA", Recharge), ("☷   BITÁCORA", History), ("◉   ANIMACIONES", ToggleAnimations), ("ⓘ   ACERCA DE", About) };
+        (string, Action)[] actions = { ("⌂   PANEL PRINCIPAL", Home), ("◈   PERFIL DEL CADETE", Profile), ("◇   EXPLORACIÓN", Explore), ("⚠   ANOMALÍAS IRIS", Anomalies), ("▦   CARTOGRAFÍA", Cartography), ("✦   MISIONES Y LOGROS", Missions), ("◆   INVENTARIO", Inventory), ("▣   TIENDA IRIS", Shop), ("♫   MÚSICA", MusicSettings), ("⚡   RECARGAR ENERGÍA", Recharge), ("☷   BITÁCORA", History), ("◉   ANIMACIONES", ToggleAnimations), ("◉   GUÍA DE LUMA", LumaGuide), ("ⓘ   ACERCA DE", About) };
         int y = 0;
         foreach (var (name, action) in actions) { var b = Button(name, action); b.Dock = DockStyle.None; b.SetBounds(0, y, 218, 47); menu.Controls.Add(b); y += 59; }
         nav.Controls.Add(menu); nav.Controls.Add(caption); nav.Controls.Add(logo);
@@ -268,33 +272,60 @@ public sealed class Nexus3Form : Form
         c.Controls.Add(bar); c.Controls.Add(l); Add(c);
     }
 
+    Bitmap LoadMenuArt()
+    {
+        var assembly = typeof(Nexus3Form).Assembly;
+        using var stream = assembly.GetManifestResourceStream("Nexus.Menu") ??
+            assembly.GetManifestResourceStream("Nexus.Portal")!;
+        using var image = Image.FromStream(stream);
+        return new Bitmap(image);
+    }
+
+    void PaintMenuArt(Graphics g, Rectangle bounds, Bitmap artwork, bool compact)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float scale = Math.Max((float)bounds.Width / artwork.Width, (float)bounds.Height / artwork.Height);
+        float width = artwork.Width * scale, height = artwork.Height * scale;
+        g.DrawImage(artwork, bounds.Width - width, (bounds.Height - height) / 2, width, height);
+
+        using var shade = new LinearGradientBrush(bounds, Color.FromArgb(254, 7, 11, 31),
+            Color.FromArgb(16, 28, 16, 62), LinearGradientMode.Horizontal);
+        shade.Blend = new Blend { Positions = [0, .44f, 1], Factors = [0, .16f, 1] };
+        g.FillRectangle(shade, bounds);
+        using var glow = new SolidBrush(Color.FromArgb(145, 163, 243, 255));
+        int t = animationsEnabled ? frame : 0;
+        for (int i = 0; i < 28; i++)
+        {
+            float x = bounds.Width * (.47f + ((i * 37) % 55) / 106f);
+            float y = (i * 43 + t * (i % 3 + 1)) % bounds.Height;
+            float size = i % 3 + 1;
+            g.FillEllipse(glow, x, y, size, size);
+        }
+
+        float left = compact ? 30 : 72;
+        float top = compact ? 35 : Math.Max(44, bounds.Height * .13f);
+        using var title = new Font("Segoe UI", compact ? 42 : 70, FontStyle.Bold);
+        using var subtitle = new Font("Segoe UI", compact ? 13 : 21, FontStyle.Bold);
+        using var accent = new SolidBrush(cyan);
+        g.FillRectangle(accent, left + 6, top, compact ? 46 : 74, 4);
+        g.DrawString("NEXUS", title, Brushes.White, left, top + 9);
+        g.DrawString("UMBRAL DIMENSIONAL", subtitle, accent, left + 7, top + (compact ? 85 : 138));
+        if (!compact)
+        {
+            using var description = new Font("Segoe UI", 13);
+            g.DrawString("Explora los sectores IRIS con LUMA.", description, Brushes.White, left + 7, top + 181);
+        }
+    }
+
     void MissionBanner()
     {
-        var banner = new BufferedPanel { Height = 285, BackColor = bg };
-        using var stream = typeof(Nexus3Form).Assembly.GetManifestResourceStream("Nexus.Portal")!;
-        using var source = Image.FromStream(stream);
-        var artwork = new Bitmap(source);
-        banner.Resize += (_, _) => banner.Invalidate();
+        var banner = new BufferedPanel { Height = 220, BackColor = bg };
+        Bitmap artwork = LoadMenuArt();
         banner.Disposed += (_, _) => artwork.Dispose();
-        banner.Paint += (_, e) =>
-        {
-            var bounds = banner.ClientRectangle;
-            if (bounds.Width <= 0 || bounds.Height <= 0) return;
-            var g = e.Graphics;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            float scale = Math.Max((float)bounds.Width / artwork.Width, (float)bounds.Height / artwork.Height);
-            float width = artwork.Width * scale, height = artwork.Height * scale;
-            g.DrawImage(artwork, bounds.Width - width, (bounds.Height - height) / 2, width, height);
-            using var shade = new LinearGradientBrush(bounds, Color.FromArgb(243, 4, 12, 27),
-                Color.FromArgb(12, 4, 12, 27), LinearGradientMode.Horizontal);
-            g.FillRectangle(shade, bounds);
-            using var title = new Font("Segoe UI", 40, FontStyle.Bold);
-            using var caption = new Font("Segoe UI", 11, FontStyle.Bold);
-            using var accent = new SolidBrush(cyan);
-            g.FillRectangle(accent, 28, 72, 45, 3);
-            g.DrawString("NEXUS", title, Brushes.White, 22, 85);
-            g.DrawString("CENTRO DE OPERACIONES IRIS", caption, accent, 28, 166);
-        };
+        banner.Paint += (_, e) => PaintMenuArt(e.Graphics, banner.ClientRectangle, artwork, true);
+        animatedHero = banner;
         Add(banner);
     }
 
@@ -302,17 +333,59 @@ public sealed class Nexus3Form : Form
     {
         ClearPage();
         MissionBanner();
-        Add(Button(player == null ? "CREAR PERFIL DE EXPLORADOR" : "INICIAR EXPLORACIÓN", player == null ? Profile : Explore, true));
-        Info("ESTADO DE LA MISIÓN", player == null ? "No hay explorador registrado. Crea un perfil para comenzar." :
-            "CADETE: " + player.Nombre + "    EDAD: " + player.Edad + "\nENERGÍA: " + player.Energia + "%    ESTABILIDAD: " + player.Estabilidad + "%    INTERFERENCIA: " + anomaly.NivelInterferencia + "%", 125);
-        Info("UNIVERSO IRIS", "Cinco sectores IRIS. Estabiliza relés para desbloquear portales y reúne cristales para ampliar tu arsenal.", 125);
-        Add(Button("VER MISIONES Y LOGROS  ★", Missions, true));
-        Add(Button("INVENTARIO Y CRISTALES  ◆", Inventory));
-        Info("RECURSOS", "Cristales disponibles: " + save.Crystals + "   •   Mejoras de energía: " + save.EnergyUpgrade + "   •   Mejoras de estabilidad: " + save.StabilityUpgrade, 100);
-        Info("ESTADÍSTICAS DE MISIÓN", "Inmersiones realizadas: " + exploredMissions + "     Sectores escaneados: " + scannedSectors +
-            "\nNivel: " + NexusProgress.Level(save.Experience) + "     Experiencia: " + save.Experience + " XP", 112);
-        Meter("PROGRESO DEL SIGUIENTE NIVEL", NexusProgress.LevelProgress(save.Experience));
-        if (player != null) { Meter("ENERGÍA VITAL", player.Energia); Meter("ESTABILIDAD", player.Estabilidad); }
+        Add(Button(player == null ? "CREAR PERFIL DE EXPLORADOR" : "JUGAR  ·  EXPLORAR SECTORES", player == null ? Profile : Explore, true));
+
+        var assistant = new BufferedPanel { Height = 91, BackColor = Color.FromArgb(22, 52, 67) };
+        assistant.Paint += (_, e) => NexusLuma.Draw(e.Graphics, 49, 45, 1.13f, 0);
+        var copy = Label(player == null ? "Crea tu perfil y te llevaré hasta la primera veta." :
+            player.Energia < DefenseCost() ? "Te queda poca energía. Recarga antes de defender otro relé." :
+            "Te marco rutas en el mapa y puedo frenar a los monstruos durante una defensa.", 11, false, Color.White);
+        copy.Dock = DockStyle.Fill;
+        var title = Label("LUMA  /  UNIDAD DE APOYO", 11, true, cyan);
+        title.Dock = DockStyle.Top;
+        title.Height = 30;
+        var briefing = new Panel { Dock = DockStyle.Fill, Padding = new Padding(94, 9, 12, 8) };
+        briefing.Controls.Add(copy);
+        briefing.Controls.Add(title);
+        var guide = Button("VER GUÍA", LumaGuide);
+        guide.Dock = DockStyle.Right;
+        guide.Width = 122;
+        assistant.Controls.Add(briefing);
+        assistant.Controls.Add(guide);
+        Add(assistant);
+
+        if (player != null)
+        {
+            var levels = new TableLayoutPanel { ColumnCount = 3, Height = 89, RowCount = 1 };
+            string[] labels = ["ENERGÍA", "CRISTALES", "NIVEL"];
+            string[] values = [$"{player.Energia}%", save.Crystals.ToString(), NexusProgress.Level(save.Experience).ToString()];
+            Color[] accents = [cyan, Color.FromArgb(228, 178, 255), Color.FromArgb(255, 211, 145)];
+            for (int i = 0; i < labels.Length; i++)
+            {
+                levels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / labels.Length));
+                var metric = new Panel { Dock = DockStyle.Fill, BackColor = surface, Padding = new Padding(13, 8, 6, 5) };
+                var value = Label(values[i], 23, true, accents[i]);
+                value.Dock = DockStyle.Top;
+                value.Height = 44;
+                var caption = Label(labels[i], 9, true, muted);
+                caption.Dock = DockStyle.Fill;
+                metric.Controls.Add(caption);
+                metric.Controls.Add(value);
+                levels.Controls.Add(metric, i, 0);
+            }
+            Add(levels);
+            Info(player.Nombre, $"Estabilidad {player.Estabilidad}%   ·   XP {save.Experience}   ·   Sectores asegurados {exploredMissions}", 93);
+        }
+        Add(Button("MISIONES Y LOGROS", Missions));
+        Add(Button("ARSENAL E INVENTARIO", Inventory));
+    }
+
+    void LumaGuide()
+    {
+        Screen("Unidad de apoyo LUMA", "Tu compañera de exploración y defensa.");
+        Info("EN EL MAPA", "Sigue mis marcas verdes. Pulsa H para alternar la ruta entre la veta más cercana y el relé activo más cercano. Pulsa E al llegar.", 115);
+        Info("EN COMBATE", "Pulsa Q para usar uno de mis dos pulsos por defensa. Dañan y ralentizan a todos los enemigos presentes, incluso a un Espectro en fase. Pulsa H para recibir un consejo sobre la amenaza más cercana al relé.", 145);
+        Add(Button(player == null ? "CREAR PERFIL" : "IR A EXPLORACIÓN", player == null ? Profile : Explore, true));
     }
 
     void Profile()
@@ -402,7 +475,7 @@ public sealed class Nexus3Form : Form
             card.Controls.Add(button);
             Add(card);
         }
-        Info("CONTROLES", "WASD / Flechas: mover   E / Espacio: interactuar   Esc: volver a IRIS", 90);
+        Info("CONTROLES", "WASD / Flechas: mover   E: interactuar   H: pedir ruta a LUMA   Esc: volver a IRIS", 90);
     }
 
     bool RunDefense(int tier, bool boss, int returnTrack)
@@ -539,56 +612,31 @@ public sealed class Nexus3Form : Form
     }
 
 
+    void ResetShell()
+    {
+        animatedHero = null;
+        while (Controls.Count > 0) Controls[0].Dispose();
+        page = null!;
+    }
+
     void Welcome()
     {
-        // Dedicated full-window title screen, independent of the dashboard.
-        Controls.Clear();
-        animatedHero = null;
-        var scene = new BufferedPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(4, 10, 27) };
-        scene.Paint += (_, e) =>
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            int w = scene.Width, h = scene.Height;
-            using var sky = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(1,w), Math.Max(1,h)),
-                Color.FromArgb(4, 9, 31), Color.FromArgb(17, 56, 88), 55f);
-            g.FillRectangle(sky, 0, 0, w, h);
-            using var star = new SolidBrush(Color.FromArgb(170, 181, 232, 255));
-            for (int i = 0; i < 125; i++)
-            {
-                int x = (i * 719 + 43) % Math.Max(1,w);
-                int y = (i * 379 + 13) % Math.Max(1,h);
-                int r = i % 11 == 0 ? 3 : 1;
-                g.FillEllipse(star, x, y, r, r);
-            }
-            float cx = w * .72f, cy = h * .47f;
-            for (int i = 8; i >= 0; i--)
-            {
-                int radius = 105 + i * 16;
-                using var ring = new Pen(Color.FromArgb(Math.Max(16, 150 - i * 15), 30, 220, 250), i == 0 ? 5 : 2);
-                g.DrawEllipse(ring, cx - radius, cy - radius, radius * 2, radius * 2);
-            }
-            using var core = new SolidBrush(Color.FromArgb(105, 30, 220, 247));
-            g.FillEllipse(core, cx - 91, cy - 91, 182, 182);
-            using var horizon = new Pen(Color.FromArgb(60, 81, 213, 236), 2);
-            for (int i = -10; i <= 10; i++)
-                g.DrawLine(horizon, w * .55f, h * .74f, cx + i * 90, h);
-            using var titleFont = new Font("Segoe UI", 57, FontStyle.Bold);
-            using var subtitleFont = new Font("Segoe UI", 15, FontStyle.Bold);
-            g.DrawString("N E X U S", titleFont, Brushes.White, 65, h * .18f);
-            using var glow = new SolidBrush(Color.FromArgb(83, 229, 255));
-            g.DrawString("EL DESPERTAR DE IRIS", subtitleFont, glow, 78, h * .18f + 106);
-        };
+        ResetShell();
+        var scene = new BufferedPanel { Dock = DockStyle.Fill, BackColor = bg };
+        Bitmap artwork = LoadMenuArt();
+        scene.Disposed += (_, _) => artwork.Dispose();
+        scene.Paint += (_, e) => PaintMenuArt(e.Graphics, scene.ClientRectangle, artwork, false);
+        animatedHero = scene;
         Controls.Add(scene);
         var actions = new FlowLayoutPanel {
             FlowDirection = FlowDirection.TopDown, WrapContents = false,
-            BackColor = Color.FromArgb(6, 21, 42),
-            Width = 365, Height = 290, Padding = new Padding(12),
+            BackColor = Color.FromArgb(17, 25, 56),
+            Width = 365, Height = player == null ? 200 : 260, Padding = new Padding(12),
             Anchor = AnchorStyles.Left | AnchorStyles.Bottom
         };
         void Place()
         {
-            actions.Location = new Point(70, Math.Max(265, scene.Height - actions.Height - 52));
+            actions.Location = new Point(78, Math.Max(300, scene.Height - actions.Height - 52));
         }
         scene.Resize += (_, _) => Place();
         Place();

@@ -28,7 +28,7 @@ public sealed class NexusAdventureForm : Form
     private readonly GameSurface surface = new() { Dock = DockStyle.Fill };
     private readonly Label info = new()
     {
-        Dock = DockStyle.Bottom, Height = 65, BackColor = Color.FromArgb(10, 22, 39),
+        Dock = DockStyle.Bottom, Height = 80, BackColor = Color.FromArgb(10, 22, 39),
         ForeColor = Color.FromArgb(195, 232, 244), Font = new Font("Segoe UI", 11),
         TextAlign = ContentAlignment.MiddleCenter
     };
@@ -44,6 +44,9 @@ public sealed class NexusAdventureForm : Form
     private int viewColumns = 11;
     private int viewRows = 7;
     private bool showMiniMap = true;
+    private char lumaTarget = '◆';
+    private Point[] route = [];
+    private float robotX = 2, robotY = 2;
 
     public NexusAdventureForm(int world, string map, Func<int, int, char, bool> interact, Func<string> hud, Func<char, bool> canInteract, Func<int, int, bool> defend)
     {
@@ -63,8 +66,14 @@ public sealed class NexusAdventureForm : Form
         Controls.Add(surface);
         Controls.Add(info);
         surface.Paint += Draw;
-        timer.Tick += (_, _) => { tick++; surface.Invalidate(); };
-        Shown += (_, _) => { timer.Start(); UpdateInfo("Explora el mapa. Puedes ajustar el zoom con + y -."); };
+        timer.Tick += (_, _) =>
+        {
+            tick++;
+            robotX += (px - robotX) * .3f;
+            robotY += (py - robotY) * .3f;
+            surface.Invalidate();
+        };
+        Shown += (_, _) => { UpdateRoute(); timer.Start(); UpdateInfo(RouteHint()); };
         Disposed += (_, _) =>
         {
             timer.Dispose();
@@ -97,6 +106,12 @@ public sealed class NexusAdventureForm : Form
                 }
                 e.SuppressKeyPress = true;
                 return;
+            case Keys.H:
+                lumaTarget = lumaTarget == '◆' ? '⚠' : '◆';
+                UpdateRoute();
+                UpdateInfo(RouteHint());
+                e.SuppressKeyPress = true;
+                return;
             case Keys.M: showMiniMap = !showMiniMap; surface.Invalidate(); UpdateInfo(showMiniMap ? "Minimapa activado." : "Minimapa oculto."); return;
             case Keys.Oemplus: case Keys.Add: ChangeZoom(-1); return;
             case Keys.OemMinus: case Keys.Subtract: ChangeZoom(1); return;
@@ -114,9 +129,10 @@ public sealed class NexusAdventureForm : Form
         }
         px = nx; py = ny;
         movedAt = tick;
+        UpdateRoute();
         UpdateInfo(target == '◆' ? "Veta de cristal. Pulsa E para abrir la extracción." :
             target == '⚠' ? "Amenaza dimensional. Pulsa E para abrir la defensa." :
-            "Explorando sector IRIS. E = interactuar, ESC = salir.");
+            RouteHint());
         surface.Invalidate();
     }
 
@@ -159,8 +175,10 @@ public sealed class NexusAdventureForm : Form
             var chars = rows[py].ToCharArray();
             chars[px] = '.';
             rows[py] = new string(chars);
+            if (current == '◆') lumaTarget = '⚠';
+            UpdateRoute();
             UpdateInfo(current == '◆' ? "Veta agotada. Cristales añadidos al inventario." :
-                "Relé asegurado. Consulta el atlas al regresar al centro IRIS.");
+                "Relé asegurado. Consulta el atlas al regresar a IRIS.");
         }
         surface.Invalidate();
     }
@@ -171,10 +189,19 @@ public sealed class NexusAdventureForm : Form
         return activity.ShowDialog(this) == DialogResult.OK;
     }
 
-    private void UpdateInfo(string message) => info.Text =
-        message + Environment.NewLine + hud() + "    |    Posición: " + (px + 1) + "," + (py + 1) +
-        "    |    WASD: mover   E: interactuar   +/-: zoom   M: mapa   ESC: salir";
+    private void UpdateRoute() => route = NexusLuma.FindRoute(rows, new Point(px, py), lumaTarget);
 
+    private string RouteHint()
+    {
+        string target = lumaTarget == '◆' ? "una veta" : "un relé";
+        if (route.Length == 0) return $"No detecto {target} al alcance. Usa H para cambiar de objetivo.";
+        if (route.Length == 1) return $"Llegamos a {target}. Pulsa E para interactuar.";
+        return $"Te marqué la ruta hasta {target}. Quedan {route.Length - 1} pasos.";
+    }
+
+    private void UpdateInfo(string message) => info.Text =
+        "LUMA  /  " + message + Environment.NewLine + hud() + Environment.NewLine +
+        "WASD: mover  ·  E: interactuar  ·  H: alternar veta / relé  ·  M: mapa  ·  +/-: zoom  ·  Esc: salir";
 
     private void DrawMiniMap(Graphics g)
     {
@@ -195,6 +222,8 @@ public sealed class NexusAdventureForm : Form
             g.FillRectangle(c == '~' ? water : c == '#' ? rock : c == '⚠' ? hazard : c == '◆' ? gem : land,
                 left + x * cell, top + y * cell, cell, cell);
         }
+        foreach (Point step in route)
+            g.FillRectangle(Brushes.Aquamarine, left + step.X * cell + 1, top + step.Y * cell + 1, 2, 2);
         g.FillEllipse(Brushes.White, left + px * cell - 3, top + py * cell - 3, 10, 10);
         using var font = new Font("Segoe UI", 9, FontStyle.Bold);
         g.DrawString(NexusCampaign.Regions[world].Code + "  /  MAPA 40 × 30", font, Brushes.White, left, top + NexusWorld.Height * cell + 3);
@@ -285,6 +314,15 @@ public sealed class NexusAdventureForm : Form
             if (c == '?') g.DrawString("?", text, Brushes.DimGray, left + 27, top + 18);
         }
 
+        using var trail = new SolidBrush(Color.FromArgb(180, Color.Aquamarine));
+        foreach (Point step in route.Skip(1))
+        {
+            if (step.X < startX || step.Y < startY || step.X >= startX + cols || step.Y >= startY + count) continue;
+            int centerX = (step.X - startX) * Tile + Tile / 2;
+            int centerY = (step.Y - startY) * Tile + Tile / 2 + 14;
+            g.FillEllipse(trail, centerX - 4, centerY - 4, 8, 8);
+        }
+
         int cx = (px - startX) * Tile + Tile / 2;
         int cy = (py - startY) * Tile + Tile / 2;
         int sinceMove = tick - movedAt;
@@ -297,6 +335,12 @@ public sealed class NexusAdventureForm : Form
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.DrawImage(sprite, cx - width / 2, cy + 28 - height + bob, width, height);
         DrawAtmosphere(g, cols * Tile, count * Tile);
+        GraphicsState robotClip = g.Save();
+        g.SetClip(new Rectangle(0, 0, cols * Tile, count * Tile));
+        float robotSide = cx > (cols - 1) * Tile ? -35 : 35;
+        NexusLuma.Draw(g, (robotX - startX) * Tile + Tile / 2 + robotSide,
+            (robotY - startY) * Tile + Tile / 2 - 28, .66f, tick);
+        g.Restore(robotClip);
         g.ResetTransform();
         if (showMiniMap) DrawMiniMap(g);
     }
