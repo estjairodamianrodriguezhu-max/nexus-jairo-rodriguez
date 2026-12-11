@@ -24,6 +24,9 @@ public sealed class NexusSave
     public int StabilityUpgrade { get; set; }
     public int ArmorUpgrade { get; set; }
     public int CapacitorUpgrade { get; set; }
+    public NexusDailyContract DailyContract { get; set; } = new();
+    public int Medkits { get; set; } = 2;
+    public HashSet<string> CompletedSectorEvents { get; set; } = new();
     public HashSet<int> UnlockedWeapons { get; set; } = new() { 0 };
     public bool MusicEnabled { get; set; } = true;
     public int MusicVolume { get; set; } = 30;
@@ -153,6 +156,9 @@ END";
         data.StabilityUpgrade = Math.Clamp(data.StabilityUpgrade, 0, 5);
         data.ArmorUpgrade = Math.Clamp(data.ArmorUpgrade, 0, 3);
         data.CapacitorUpgrade = Math.Clamp(data.CapacitorUpgrade, 0, 3);
+        data.DailyContract ??= new();
+        data.Medkits = Math.Clamp(data.Medkits, 0, 12);
+        data.CompletedSectorEvents ??= new();
         data.UnlockedWeapons ??= new();
         data.UnlockedWeapons.RemoveWhere(id => id < 0 || id >= NexusCampaign.Weapons.Length);
         data.UnlockedWeapons.Add(0);

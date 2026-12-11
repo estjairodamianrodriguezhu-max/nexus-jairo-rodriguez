@@ -7,8 +7,10 @@ internal sealed record NexusRegion(string Code, string Name, string Brief, Color
     public string Title => $"{Code}  /  {Name}";
 }
 
+internal enum AmmoType { Plasma, Ion, Photon, Pulse, Cryo, Arc }
+
 internal sealed record NexusWeapon(string Name, string Description, int Magazine, int Damage,
-    double Cooldown, double Reload, float Spread, int Cost, Color Beam);
+    double Cooldown, double Reload, float Spread, int Cost, Color Beam, AmmoType Ammo, int Reserve);
 
 internal static class NexusCampaign
 {
@@ -23,10 +25,12 @@ internal static class NexusCampaign
 
     public static readonly NexusWeapon[] Weapons =
     [
-        new("Carabina de plasma", "Cadencia equilibrada y blanco individual.", 10, 1, .16, .8, 5, 0, Color.Aqua),
-        new("Dispersor iónico", "El pulso amplio alcanza varios enemigos juntos.", 5, 1, .38, 1, 45, 6, Color.Orange),
-        new("Lanza de fotones", "Impacto doble para romper blindaje.", 5, 2, .41, 1.15, 3, 9, Color.Orchid),
-        new("Aguja de pulsos", "Cargador grande y fuego continuo al mantener clic.", 18, 1, .085, 1.1, 1, 12, Color.LightGreen)
+        new("Carabina de plasma", "Cadencia equilibrada y blanco individual.", 16, 1, .16, .72, 5, 0, Color.Aqua, AmmoType.Plasma, 144),
+        new("Dispersor iónico", "El pulso amplio alcanza varios enemigos juntos.", 12, 1, .38, .94, 48, 6, Color.Orange, AmmoType.Ion, 84),
+        new("Lanza de fotones", "Impacto doble para romper blindaje.", 9, 3, .43, 1.05, 3, 9, Color.Orchid, AmmoType.Photon, 63),
+        new("Aguja de pulsos", "Cargador grande y fuego continuo al mantener clic.", 28, 1, .085, .96, 1, 12, Color.LightGreen, AmmoType.Pulse, 224),
+        new("Inyector criogénico", "Cápsulas de escarcha que ralentizan al objetivo.", 14, 1, .26, .84, 10, 8, Color.LightSkyBlue, AmmoType.Cryo, 112),
+        new("Bobina de arco", "Celdas eléctricas que encadenan daño a dos objetivos cercanos al impacto.", 10, 2, .37, 1.0, 8, 11, Color.Yellow, AmmoType.Arc, 70)
     ];
 
     public static int MissionGoal(int world) => world < 2 ? 1 : world == 4 ? 3 : 2;

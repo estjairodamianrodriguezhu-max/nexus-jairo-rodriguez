@@ -19,13 +19,15 @@ public sealed class Nexus3Form : Form
             UpdateStyles();
         }
     }
-    readonly Color bg = Color.FromArgb(11, 14, 34);
-    readonly Color surface = Color.FromArgb(22, 31, 58);
+    readonly Color bg = GamePalette.Background;
+    readonly Color surface = GamePalette.Panel;
     readonly Color cyan = Color.FromArgb(99, 247, 223);
     readonly Color muted = Color.FromArgb(167, 191, 214);
     readonly System.Windows.Forms.Timer animation = new() { Interval = 65 };
     readonly Random rng = new();
     Panel page = null!;
+    Label? sectionHeading;
+    readonly Dictionary<string, NexusCommandButton> navigation = new();
     Panel? animatedHero;
     ProgressBar? splashBar;
     Label clock = null!;
@@ -99,6 +101,9 @@ public sealed class Nexus3Form : Form
             save.ArmorUpgrade = loaded.ArmorUpgrade;
             save.CapacitorUpgrade = loaded.CapacitorUpgrade;
             save.UnlockedWeapons = loaded.UnlockedWeapons;
+            save.Medkits = loaded.Medkits;
+            save.DailyContract = loaded.DailyContract;
+            save.CompletedSectorEvents = loaded.CompletedSectorEvents;
             save.MusicEnabled = loaded.MusicEnabled;
             save.MusicVolume = loaded.MusicVolume;
             save.ScannedCells = loaded.ScannedCells;
@@ -157,21 +162,30 @@ public sealed class Nexus3Form : Form
 
     Button Button(string title, Action action, bool primary = false)
     {
-        var b = new Button { Text = title, Dock = DockStyle.Top, Height = 49, Margin = new Padding(0, 0, 0, 11), Cursor = Cursors.Hand,
-            FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI Semibold", 10, FontStyle.Bold), BackColor = primary ? cyan : Color.FromArgb(37, 43, 79), ForeColor = primary ? bg : Color.White };
-        b.FlatAppearance.BorderSize = primary ? 0 : 1;
-        b.FlatAppearance.BorderColor = Color.FromArgb(50, 97, 128);
-        b.MouseEnter += (_, _) => b.BackColor = primary ? Color.FromArgb(139, 245, 255) : Color.FromArgb(64, 63, 117);
-        b.MouseLeave += (_, _) => b.BackColor = primary ? cyan : Color.FromArgb(37, 43, 79);
-        b.Click += (_, _) => action();
-        return b;
+        var button = new NexusCommandButton(title, primary) { Dock = DockStyle.Top, Height = 54 };
+        button.Click += (_, _) => action();
+        return button;
     }
 
     Panel Card(int height)
     {
-        var p = new Panel { Height = height, Dock = DockStyle.Top, BackColor = surface, Padding = new Padding(20), Margin = new Padding(0, 0, 0, 14) };
-        p.Paint += (_, e) => { using var pen = new Pen(Color.FromArgb(46, 95, 123)); e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1); };
-        return p;
+        var card = new BufferedPanel { Height = height, Dock = DockStyle.Top, BackColor = bg, Padding = new Padding(23, 13, 18, 13) };
+        card.Paint += (_, e) =>
+        {
+            if (card.Width < 35 || card.Height < 25) return;
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var bounds = new Rectangle(1, 4, card.Width - 4, card.Height - 9);
+            using var path = GamePalette.Plate(bounds, 15);
+            using var fill = new LinearGradientBrush(bounds, surface, Color.FromArgb(12, 19, 41), 15f);
+            using var border = new Pen(GamePalette.Edge);
+            using var light = new Pen(GamePalette.Violet, 2);
+            g.FillPath(fill, path);
+            g.DrawPath(border, path);
+            g.DrawLine(light, 1, 14, 1, Math.Min(card.Height - 14, 46));
+            g.DrawLine(light, bounds.Right - 30, bounds.Bottom, bounds.Right - 10, bounds.Bottom);
+        };
+        return card;
     }
 
     void Splash()
@@ -194,23 +208,65 @@ public sealed class Nexus3Form : Form
     void Build()
     {
         ResetShell();
-        var nav = new Panel { Dock = DockStyle.Left, Width = 252, BackColor = Color.FromArgb(18, 22, 48), Padding = new Padding(15, 23, 15, 15) };
-        var top = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = Color.FromArgb(12, 26, 45), Padding = new Padding(25, 20, 20, 8) };
-        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = Color.FromArgb(12, 26, 45), Padding = new Padding(17, 7, 0, 0) };
-        page = new Panel { Dock = DockStyle.Fill, BackColor = bg, AutoScroll = true, Padding = new Padding(30, 22, 30, 25) };
+        var nav = new Panel { Dock = DockStyle.Left, Width = 226, BackColor = Color.FromArgb(15, 22, 47), Padding = new Padding(10, 12, 10, 12) };
+        var top = new BufferedPanel { Dock = DockStyle.Top, Height = 74, BackColor = Color.FromArgb(15, 27, 53), Padding = new Padding(24, 3, 16, 3) };
+        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 33, BackColor = Color.FromArgb(14, 23, 45), Padding = new Padding(20, 0, 6, 0) };
+        page = new Panel { Dock = DockStyle.Fill, BackColor = bg, AutoScroll = true, Padding = new Padding(24, 14, 24, 18) };
         Controls.Add(page); Controls.Add(bottom); Controls.Add(top); Controls.Add(nav);
-        var logo = Label("N E X U S", 24, true, cyan); logo.Dock = DockStyle.Top; logo.Height = 60;
-        var caption = Label("UMBRAL DIMENSIONAL", 9, false, muted); caption.Dock = DockStyle.Top; caption.Height = 40;
+
+        var brand = Label("NEXUS", 25, true, cyan);
+        brand.Dock = DockStyle.Top; brand.Height = 58;
+        brand.TextAlign = ContentAlignment.MiddleCenter;
         var menu = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-        (string, Action)[] actions = { ("⌂   PANEL PRINCIPAL", Home), ("◈   PERFIL DEL CADETE", Profile), ("◇   EXPLORACIÓN", Explore), ("⚠   ANOMALÍAS IRIS", Anomalies), ("▦   CARTOGRAFÍA", Cartography), ("✦   MISIONES Y LOGROS", Missions), ("◆   INVENTARIO", Inventory), ("▣   TIENDA IRIS", Shop), ("♫   MÚSICA", MusicSettings), ("⚡   RECARGAR ENERGÍA", Recharge), ("☷   BITÁCORA", History), ("◉   ANIMACIONES", ToggleAnimations), ("◉   GUÍA DE LUMA", LumaGuide), ("ⓘ   ACERCA DE", About) };
-        int y = 0;
-        foreach (var (name, action) in actions) { var b = Button(name, action); b.Dock = DockStyle.None; b.SetBounds(0, y, 218, 47); menu.Controls.Add(b); y += 59; }
-        nav.Controls.Add(menu); nav.Controls.Add(caption); nav.Controls.Add(logo);
-        var heading = Label("CENTRO DE OPERACIONES   /   IRIS", 13, true); heading.Dock = DockStyle.Left; heading.Width = 470;
-        clock = Label("", 10, false, muted); clock.Dock = DockStyle.Right; clock.Width = 235; clock.TextAlign = ContentAlignment.MiddleRight;
-        top.Controls.Add(clock); top.Controls.Add(heading);
-        status = Label("● SISTEMA EN LÍNEA   •   SIMULACIÓN LOCAL   •   PROTOCOLO IRIS", 9, false, cyan); status.Dock = DockStyle.Fill;
+        nav.Controls.Add(menu); nav.Controls.Add(brand);
+
+        void PushNav(Control item)
+        {
+            item.Dock = DockStyle.Top;
+            menu.Controls.Add(item);
+            menu.Controls.SetChildIndex(item, 0);
+        }
+        void Group(string name, params (string id, string label, Action open)[] entries)
+        {
+            var header = Label(name, 9, true, GamePalette.Violet);
+            header.Height = 30; header.TextAlign = ContentAlignment.MiddleLeft;
+            PushNav(header);
+            foreach (var (id, label, open) in entries)
+            {
+                var item = (NexusCommandButton)Button(label, () => { SelectSection(id); open(); });
+                item.Height = 42;
+                navigation[id] = item;
+                PushNav(item);
+            }
+        }
+        Group("OPERACIONES", ("Inicio", "Centro de mando", Home), ("Atlas", "Atlas de sectores", Explore),
+            ("Anomalías", "Defensa IRIS", Anomalies), ("Misiones", "Misiones y logros", Missions), ("Contratos", "Contrato de campo", FieldContract), ("Bitácora", "Bitácora", History));
+        Group("EQUIPAMIENTO", ("Perfil", "Perfil del cadete", Profile), ("Inventario", "Arsenal e inventario", Inventory),
+            ("Tienda", "Tienda IRIS", Shop), ("LUMA", "Suministros LUMA", LumaGuide), ("Recarga", "Recargar energía", Recharge));
+        Group("SISTEMA", ("Audio", "Audio y ajustes", MusicSettings), ("Acerca de", "Acerca de NEXUS", About));
+        PushNav(Button("Volver a la portada", Welcome));
+
+        sectionHeading = Label("Centro de mando", 18, true);
+        sectionHeading.Dock = DockStyle.Fill;
+        sectionHeading.TextAlign = ContentAlignment.MiddleLeft;
+        clock = Label("", 9, true, cyan); clock.Dock = DockStyle.Right; clock.Width = 182; clock.TextAlign = ContentAlignment.MiddleRight;
+        top.Controls.Add(sectionHeading); top.Controls.Add(clock);
+        top.Paint += (_, e) =>
+        {
+            using var line = new Pen(GamePalette.Violet, 2);
+            e.Graphics.DrawLine(line, 0, top.Height - 2, top.Width, top.Height - 2);
+        };
+        status = Label("●  RED IRIS  /  EN LÍNEA", 9, true, cyan);
+        status.Dock = DockStyle.Fill;
+        status.TextAlign = ContentAlignment.MiddleLeft;
         bottom.Controls.Add(status);
+    }
+
+    void SelectSection(string id)
+    {
+        foreach (var (name, item) in navigation) item.Selected = id == name;
+        if (sectionHeading != null && navigation.TryGetValue(id, out var current))
+            sectionHeading.Text = current.Text;
     }
 
     void ClearPage()
@@ -224,10 +280,17 @@ public sealed class Nexus3Form : Form
     void Screen(string title, string subtitle)
     {
         ClearPage();
-        var h = Label(title.ToUpperInvariant(), 25, true); h.Dock = DockStyle.Top; h.Height = 55;
-        var s = Label(subtitle, 11, false, muted); s.Dock = DockStyle.Top; s.Height = 44;
-        page.Controls.Add(s); page.Controls.Add(h);
+        var banner = Card(104);
+        var h = Label(title, 22, true);
+        h.Dock = DockStyle.Top;
+        h.Height = 44;
+        var description = Label(subtitle, 10, false, muted);
+        description.Dock = DockStyle.Fill;
+        banner.Controls.Add(description);
+        banner.Controls.Add(h);
+        Add(banner);
     }
+
     void Add(Control c) { c.Dock = DockStyle.Top; page.Controls.Add(c); page.Controls.SetChildIndex(c, 0); }
 
     void Info(string title, string body, int height = 115)
@@ -331,6 +394,7 @@ public sealed class Nexus3Form : Form
 
     void Home()
     {
+        SelectSection("Inicio");
         ClearPage();
         MissionBanner();
         Add(Button(player == null ? "CREAR PERFIL DE EXPLORADOR" : "JUGAR  ·  EXPLORAR SECTORES", player == null ? Profile : Explore, true));
@@ -376,20 +440,37 @@ public sealed class Nexus3Form : Form
             Add(levels);
             Info(player.Nombre, $"Estabilidad {player.Estabilidad}%   ·   XP {save.Experience}   ·   Sectores asegurados {exploredMissions}", 93);
         }
+        Add(Button("Contrato diario de campo", FieldContract));
         Add(Button("MISIONES Y LOGROS", Missions));
         Add(Button("ARSENAL E INVENTARIO", Inventory));
     }
 
     void LumaGuide()
     {
+        SelectSection("LUMA");
         Screen("Unidad de apoyo LUMA", "Tu compañera de exploración y defensa.");
-        Info("EN EL MAPA", "Sigue mis marcas verdes. Pulsa H para alternar la ruta entre la veta más cercana y el relé activo más cercano. Pulsa E al llegar.", 115);
-        Info("EN COMBATE", "Pulsa Q para usar uno de mis dos pulsos por defensa. Dañan y ralentizan a todos los enemigos presentes, incluso a un Espectro en fase. Pulsa H para recibir un consejo sobre la amenaza más cercana al relé.", 145);
+        Info("EN EL MAPA", "Sigue mis marcas verdes. Pulsa H para alternar la ruta entre vetas, defensas y cajas de suministros. Pulsa E al llegar.", 115);
+        Info("SUMINISTROS DE LUMA", $"Botiquines: {save.Medkits}/12. Pulsa B para recuperar 25 de energía y 25 de estabilidad en el mapa, o 40 de blindaje en defensa.", 108);
+        Add(Button("Solicitar botiquín  /  2 cristales", () =>
+        {
+            if (!RequirePlayer()) return;
+            if (save.Medkits >= 12 || save.Crystals < 2)
+            {
+                MessageBox.Show("Necesitas 2 cristales y espacio para un botiquín.");
+                return;
+            }
+            save.Crystals -= 2;
+            save.Medkits++;
+            Log("LUMA entregó un botiquín.");
+            LumaGuide();
+        }, true));
+        Info("EN COMBATE", "Q usa un pulso, H pide consejo, F pide una recarga de emergencia por defensa y B aplica un botiquín.", 105);
         Add(Button(player == null ? "CREAR PERFIL" : "IR A EXPLORACIÓN", player == null ? Profile : Explore, true));
     }
 
     void Profile()
     {
+        SelectSection("Perfil");
         Screen("Perfil del cadete", "Configura tu identidad para acceder a la simulación.");
         if (player != null)
         {
@@ -429,6 +510,7 @@ public sealed class Nexus3Form : Form
 
     void Anomalies()
     {
+        SelectSection("Anomalías");
         if (!RequirePlayer()) return;
         Screen("Anomalías IRIS", "Monitoreo de interferencia cuántica.");
         Meter("INTERFERENCIA CUÁNTICA", anomaly.NivelInterferencia);
@@ -448,6 +530,7 @@ public sealed class Nexus3Form : Form
 
     void Cartography()
     {
+        SelectSection("Atlas");
         Screen("Cartografía dimensional", "Recolecta cristales, estabiliza los relés y abre los portales.");
         for (int i = 0; i < worlds.Length; i++)
         {
@@ -457,7 +540,8 @@ public sealed class Nexus3Form : Form
             int goal = NexusCampaign.MissionGoal(index);
             string requirement = index == 2 ? "Gana una defensa en el Valle o en el Sector Abisal." :
                 index >= 3 ? $"Estabiliza dos relés en {NexusCampaign.Regions[index - 1].Name}." : "";
-            string detail = open ? $"{NexusCampaign.Regions[index].Brief}\nRelés: {cleared} · Objetivo: {goal}" : requirement;
+            var next = NexusSectorEvents.Next(DateTimeOffset.UtcNow, index).ToLocalTime();
+            string detail = open ? $"{NexusCampaign.Regions[index].Brief}\nRelés {cleared}/{goal} · Siguiente rotación {next:dd/MM HH:mm}" : requirement;
             var card = Card(116);
             var button = Button(open ? "ENTRAR AL SECTOR" : "BLOQUEADO", () => OpenMap(index), true);
             button.Dock = DockStyle.Right;
@@ -475,7 +559,7 @@ public sealed class Nexus3Form : Form
             card.Controls.Add(button);
             Add(card);
         }
-        Info("CONTROLES", "WASD / Flechas: mover   E: interactuar   H: pedir ruta a LUMA   Esc: volver a IRIS", 90);
+        Info("ROTACIONES DE SECTOR", "Cada ocho horas aparecen vetas, una caja de suministros y una incursión en nuevas ubicaciones. H marca la actividad y B usa un botiquín.", 105);
     }
 
     bool RunDefense(int tier, bool boss, int returnTrack)
@@ -483,7 +567,7 @@ public sealed class Nexus3Form : Form
         ChangeTrack(2);
         try
         {
-            using var encounter = new NexusEncounterForm(tier, save, boss);
+            using var encounter = new NexusEncounterForm(tier, save, boss, Persist);
             return encounter.ShowDialog(Form.ActiveForm ?? this) == DialogResult.OK;
         }
         finally { ChangeTrack(returnTrack); }
@@ -500,7 +584,17 @@ public sealed class Nexus3Form : Form
         if (!RequirePlayer()) return;
         if (!NexusCampaign.IsOpen(save, index)) return;
         // Clear already collected crystals and resolved risks before launching the level.
-        var lines = NexusWorld.Generate(index, index < maps.Length ? maps[index] : "").Split('|');
+        var original = NexusWorld.Generate(index, index < maps.Length ? maps[index] : "").Split('|');
+        string[] lines = (string[])original.Clone();
+        long activeCycle = -1;
+        SectorEvent[]? RefreshEvents()
+        {
+            long cycle = NexusSectorEvents.Cycle(DateTimeOffset.UtcNow, index);
+            if (cycle == activeCycle) return null;
+            activeCycle = cycle;
+            return NexusSectorEvents.Generate(original, index, cycle)
+                .Where(activity => !save.CompletedSectorEvents.Contains(activity.Key(index, cycle))).ToArray();
+        }
         for (int y = 0; y < lines.Length; y++)
         {
             char[] chars = lines[y].ToCharArray();
@@ -515,13 +609,39 @@ public sealed class Nexus3Form : Form
         }
 
         using var adventure = new NexusAdventureForm(index, string.Join("|", lines),
-            (x, y, symbol) =>
+            (x, y, symbol, bonus) =>
             {
                 string key = index + ":" + y + ":" + x;
+                if (NexusSectorEvents.IsEvent(symbol))
+                {
+                    var activity = new SectorEvent(new Point(x, y), symbol);
+                    if (!save.CompletedSectorEvents.Add(activity.Key(index, activeCycle))) return false;
+                    if (symbol == NexusSectorEvents.Cache)
+                    {
+                        save.Medkits = Math.Min(12, save.Medkits + 1);
+                        save.Crystals += 2;
+                    }
+                    else if (symbol == NexusSectorEvents.Rift)
+                    {
+                        player!.ModificarEnergia(-DefenseCost());
+                        save.Crystals += 5 + index;
+                    }
+                    else save.Crystals += 4 + bonus;
+                    ContractTask task = symbol switch
+                    {
+                        NexusSectorEvents.Cache => ContractTask.Recover,
+                        NexusSectorEvents.Rift => ContractTask.Defend,
+                        _ => ContractTask.Extract
+                    };
+                    save.DailyContract.Record(task, DateTimeOffset.UtcNow);
+                    Award(20 + index * 4, "Actividad de rotación completada en " + worlds[index]);
+                    return true;
+                }
                 if (symbol == '◆')
                 {
                     if (!save.CollectedCrystals.Add(key)) return false;
-                    save.Crystals += 3;
+                    save.Crystals += 3 + bonus;
+                    save.DailyContract.Record(ContractTask.Extract, DateTimeOffset.UtcNow);
                     if (save.ScannedCells.Add(key)) scannedSectors++;
                     Award(15, "Cristal recogido en " + NexusCampaign.Regions[index].Code + " (" + x + "," + y + ")");
                     return true;
@@ -534,6 +654,7 @@ public sealed class Nexus3Form : Form
                     player.ModificarEstabilidad(3 + save.StabilityUpgrade);
                     save.Interventions++;
                     save.Crystals += index + 2;
+                    save.DailyContract.Record(ContractTask.Defend, DateTimeOffset.UtcNow);
                     bool missionComplete = NexusCampaign.Cleared(save, index) == NexusCampaign.MissionGoal(index);
                     if (missionComplete) exploredMissions++;
                     Award(25 + index * 8 + (missionComplete ? 40 : 0),
@@ -545,10 +666,21 @@ public sealed class Nexus3Form : Form
                 return false;
             },
             () => "◆ " + save.Crystals + " cristales    ⚡ " + player!.Energia +
-                  "% energía    ★ " + save.Experience + " XP    •    Relés " +
+                  "% energía    + " + save.Medkits + " botiquines    •    Relés " +
                   NexusCampaign.Cleared(save, index) + "/" + NexusCampaign.MissionGoal(index),
-            symbol => symbol != '⚠' || player!.Energia >= DefenseCost(),
-            (x, y) => RunDefense(index + 1, index == 4 && x == 33 && y == 25, 1));
+            symbol => symbol is not ('⚠' or NexusSectorEvents.Rift) || player!.Energia >= DefenseCost(),
+            (x, y, symbol) => RunDefense(index + 1, symbol == '⚠' && index == 4 && x == 33 && y == 25, 1),
+            RefreshEvents,
+            () =>
+            {
+                if (save.Medkits == 0) return "No quedan botiquines. Pídeme uno en el centro IRIS.";
+                if (player!.Energia == 100 && player.Estabilidad == 100) return "Estado al máximo. Guarda el botiquín.";
+                save.Medkits--;
+                player.ModificarEnergia(25);
+                player.ModificarEstabilidad(25);
+                Log("LUMA aplicó un botiquín en el mapa.");
+                return "Botiquín aplicado. Recuperaste energía y estabilidad.";
+            });
         ChangeTrack(1);
         try { adventure.ShowDialog(this); }
         finally { ChangeTrack(0); }
@@ -567,8 +699,30 @@ public sealed class Nexus3Form : Form
         Home();
     }
 
+    void FieldContract()
+    {
+        SelectSection("Contratos");
+        Screen("Contrato diario de campo", "Completa los tres objetivos de IRIS. Se renueva a medianoche UTC.");
+        var contract = save.DailyContract;
+        contract.UpdateDay(DateTimeOffset.UtcNow);
+        Info("EXTRACCIÓN", contract.Extracted ? "✓ Cristal recuperado" : "Completa una extracción de cristal.", 88);
+        Info("DEFENSA", contract.Defended ? "✓ Amenaza neutralizada" : "Gana la defensa de un relé o una incursión.", 88);
+        Info("RECUPERACIÓN", contract.Recovered ? "✓ Suministros recuperados" : "Recoge una caja de suministros de una rotación.", 88);
+        var claim = Button(contract.Claimed ? "Recompensa cobrada" : "Cobrar 6 cristales y 45 XP", () =>
+        {
+            if (!RequirePlayer() || !contract.TryClaim(DateTimeOffset.UtcNow)) { FieldContract(); return; }
+            save.Crystals += 6;
+            Award(45, "Contrato diario de campo completado");
+            FieldContract();
+        }, true);
+        claim.Enabled = contract.Complete && !contract.Claimed;
+        Add(claim);
+        Add(Button("Abrir atlas", Explore));
+    }
+
     void Missions()
     {
+        SelectSection("Misiones");
         Screen("Misiones y logros", "Objetivos, recompensas y progreso del explorador.");
         Hero("CENTRO DE MISIONES", "COMPLETA OBJETIVOS   /   OBTÉN EXPERIENCIA Y SUBE DE NIVEL");
         Info("RANGO DEL EXPLORADOR", "Nivel " + NexusProgress.Level(save.Experience) + "   •   " +
@@ -595,6 +749,7 @@ public sealed class Nexus3Form : Form
 
     void History()
     {
+        SelectSection("Bitácora");
         Screen("Bitácora de misiones", "Registro local de las acciones de esta sesión.");
         Info("RESUMEN DE OPERACIONES", "Inmersiones: " + exploredMissions + "     Escaneos: " + scannedSectors +
             "\nInterferencia: " + anomaly.NivelInterferencia + "%", 118);
@@ -616,6 +771,8 @@ public sealed class Nexus3Form : Form
     {
         animatedHero = null;
         while (Controls.Count > 0) Controls[0].Dispose();
+        navigation.Clear();
+        sectionHeading = null;
         page = null!;
     }
 
@@ -673,45 +830,90 @@ public sealed class Nexus3Form : Form
         save.EnergyUpgrade = 0; save.StabilityUpgrade = 0;
         save.ArmorUpgrade = 0; save.CapacitorUpgrade = 0;
         save.UnlockedWeapons = new() { 0 };
+        save.Medkits = 2;
+        save.DailyContract = new();
+        save.CompletedSectorEvents.Clear();
         save.ScannedCells.Clear(); save.CollectedCrystals.Clear(); save.ResolvedRisks.Clear(); save.Achievements.Clear();
         Profile();
     }
 
     void Inventory()
     {
+        SelectSection("Inventario");
         Screen("Inventario dimensional", "Recursos y equipamiento de tu explorador.");
-        Hero("ALMACÉN IRIS", "CRISTALES ENERGÉTICOS   /   RECURSOS RECUPERADOS");
-        Info("◆ CRISTALES DISPONIBLES", save.Crystals + " cristales\nRecolecta cristales en los mapas o durante inmersiones.", 120);
-        Info("EQUIPAMIENTO", "Módulo de energía: nivel " + save.EnergyUpgrade +
-            "\nEstabilizador dimensional: nivel " + save.StabilityUpgrade, 120);
-        Info("ARSENAL", string.Join("\n", save.UnlockedWeapons.Order().Select(id => NexusCampaign.Weapons[id].Name)) +
-            $"\nBlindaje: nv. {save.ArmorUpgrade} · Cargador: nv. {save.CapacitorUpgrade}", 160);
-        Add(Button("IR A LA TIENDA DE MEJORAS", Shop, true));
-        Add(Button("ABRIR CARTOGRAFÍA", Cartography));
+        Info("SUMINISTROS", $"{save.Crystals} cristales   ·   {save.Medkits} botiquines", 88);
+        Add(Button("Ver suministros de LUMA", LumaGuide));
+        Info("MÓDULOS", $"Energía {save.EnergyUpgrade}/5   ·   Estabilidad {save.StabilityUpgrade}/5   ·   Blindaje {save.ArmorUpgrade}/3   ·   Cargador {save.CapacitorUpgrade}/3", 88);
+        AddGrid(save.UnlockedWeapons.Order().Select(id => WeaponCard(id, false)).ToArray(), 169);
+        Add(Button("Abrir tienda de mejoras", Shop, true));
+    }
+
+    void AddGrid(Control[] items, int cardHeight)
+    {
+        if (items.Length == 0) return;
+        int rows = (items.Length + 1) / 2;
+        var grid = new TableLayoutPanel { ColumnCount = 2, RowCount = rows, Height = rows * cardHeight };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        for (int row = 0; row < rows; row++)
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, cardHeight));
+        for (int i = 0; i < items.Length; i++)
+        {
+            items[i].Dock = DockStyle.Fill;
+            items[i].Margin = new Padding(2);
+            grid.Controls.Add(items[i], i % 2, i / 2);
+        }
+        Add(grid);
+    }
+
+    Panel WeaponCard(int id, bool forSale)
+    {
+        var weapon = NexusCampaign.Weapons[id];
+        var card = Card(forSale ? 192 : 169);
+        var name = Label(weapon.Name, 13, true, weapon.Beam);
+        name.Dock = DockStyle.Top; name.Height = 31;
+        var stats = Label($"{weapon.Magazine + save.CapacitorUpgrade} cargadas   ·   {weapon.Reserve} en reserva", 9, true, muted);
+        stats.Dock = DockStyle.Top; stats.Height = 24;
+        var description = Label(weapon.Description, 10);
+        description.Dock = DockStyle.Fill;
+        card.Controls.Add(description);
+        if (forSale)
+        {
+            bool owned = save.UnlockedWeapons.Contains(id);
+            var buy = Button(owned ? "En el arsenal" : $"Comprar · {weapon.Cost} cristales", () => BuyWeapon(id));
+            buy.Dock = DockStyle.Bottom; buy.Height = 43;
+            buy.Enabled = !owned;
+            card.Controls.Add(buy);
+        }
+        card.Controls.Add(stats);
+        card.Controls.Add(name);
+        return card;
+    }
+
+    Panel UpgradeCard(string title, string description, int cost, Action purchase)
+    {
+        var card = Card(147);
+        var name = Label(title, 13, true, GamePalette.Violet);
+        name.Dock = DockStyle.Top; name.Height = 28;
+        var detail = Label(description, 9, false, muted);
+        detail.Dock = DockStyle.Fill;
+        var buy = Button($"Mejorar · {cost} cristales", purchase);
+        buy.Dock = DockStyle.Bottom; buy.Height = 41;
+        card.Controls.Add(detail); card.Controls.Add(buy); card.Controls.Add(name);
+        return card;
     }
 
     void Shop()
     {
-        Screen("Tienda IRIS", "Intercambia cristales por mejoras permanentes.");
-        Info("SALDO DISPONIBLE", "◆ " + save.Crystals + " cristales", 90);
-        Info("MÓDULO DE ENERGÍA", "Costo: 5 cristales por nivel. Reduce en 1 el costo de energía de cada defensa de relé. Máximo nivel 5.", 120);
-        Add(Button("MEJORAR ENERGÍA  /  5 ◆", () => BuyUpgrade(true), true));
-        Info("ESTABILIZADOR", "Costo: 5 cristales por nivel. Aumenta en 1 la estabilidad recuperada tras cada defensa de relé. Máximo nivel 5.", 120);
-        Add(Button("MEJORAR ESTABILIDAD  /  5 ◆", () => BuyUpgrade(false), true));
-        Info("MÓDULOS DE COMBATE", $"Blindaje nv. {save.ArmorUpgrade}/3 (+20 por nivel) · Cargador nv. {save.CapacitorUpgrade}/3 (+1 por arma y nivel)", 100);
-        Add(Button("REFORZAR BLINDAJE  /  6 ◆", () => BuyCombatUpgrade(true)));
-        Add(Button("AMPLIAR CARGADORES  /  5 ◆", () => BuyCombatUpgrade(false)));
-        for (int id = 1; id < NexusCampaign.Weapons.Length; id++)
-        {
-            int index = id;
-            var weapon = NexusCampaign.Weapons[id];
-            Info(weapon.Name, weapon.Description, 90);
-            bool owned = save.UnlockedWeapons.Contains(id);
-            var button = Button(owned ? "EN EL ARSENAL" : $"COMPRAR  /  {weapon.Cost} ◆", () => BuyWeapon(index));
-            button.Enabled = !owned;
-            Add(button);
-        }
-
+        SelectSection("Tienda");
+        Screen("Fabricación IRIS", $"{save.Crystals} cristales disponibles para armas y módulos.");
+        AddGrid(Enumerable.Range(0, NexusCampaign.Weapons.Length).Select(id => WeaponCard(id, true)).ToArray(), 192);
+        AddGrid([
+            UpgradeCard($"Energía · {save.EnergyUpgrade}/5", "Reduce en 1 el coste de defensa de cada relé.", 5, () => BuyUpgrade(true)),
+            UpgradeCard($"Estabilidad · {save.StabilityUpgrade}/5", "Recupera 1 punto extra después de defender un relé.", 5, () => BuyUpgrade(false)),
+            UpgradeCard($"Blindaje · {save.ArmorUpgrade}/3", "Añade 20 puntos de blindaje por nivel.", 6, () => BuyCombatUpgrade(true)),
+            UpgradeCard($"Cargador · {save.CapacitorUpgrade}/3", "Añade un proyectil a todos los cargadores por nivel.", 5, () => BuyCombatUpgrade(false))
+        ], 147);
     }
 
     void BuyWeapon(int index)
@@ -752,18 +954,26 @@ public sealed class Nexus3Form : Form
 
     void MusicSettings()
     {
-        Screen("Configuración de audio", "Música ambiental original sintetizada para NEXUS.");
-        Info("BANDA SONORA", "Música: " + (save.MusicEnabled ? "activada" : "desactivada") +
-            "\nVolumen: " + save.MusicVolume + "%", 120);
-        Add(Button(save.MusicEnabled ? "SILENCIAR MÚSICA" : "ACTIVAR MÚSICA", () =>
+        SelectSection("Audio");
+        Screen("Audio y ajustes", "Ajusta la banda sonora y las animaciones del menú.");
+        var audio = Card(164);
+        var title = Label($"Banda sonora · {save.MusicVolume}%", 14, true, cyan);
+        title.Height = 36; title.Dock = DockStyle.Top;
+        var volume = new TrackBar { Minimum = 0, Maximum = 100, TickFrequency = 10, Value = save.MusicVolume,
+            Height = 49, BackColor = GamePalette.Background, Dock = DockStyle.Top };
+        volume.ValueChanged += (_, _) => title.Text = $"Banda sonora · {volume.Value}%";
+        var apply = Button("Aplicar volumen", () => { save.MusicVolume = volume.Value; ApplyMusic(); }, true);
+        apply.Dock = DockStyle.Bottom; apply.Height = 49;
+        audio.Controls.Add(apply); audio.Controls.Add(volume); audio.Controls.Add(title);
+        Add(audio);
+        Add(Button(save.MusicEnabled ? "Silenciar música" : "Activar música", () =>
         {
+            save.MusicVolume = volume.Value;
             save.MusicEnabled = !save.MusicEnabled;
             ApplyMusic();
-        }, true));
-        Add(Button("VOLUMEN BAJO  /  15%", () => { save.MusicVolume = 15; ApplyMusic(); }));
-        Add(Button("VOLUMEN MEDIO  /  35%", () => { save.MusicVolume = 35; ApplyMusic(); }));
-        Add(Button("VOLUMEN ALTO  /  85%", () => { save.MusicVolume = 85; save.MusicEnabled = true; ApplyMusic(); }));
-        Add(Button("PROBAR AUDIO DEL SISTEMA", () => System.Media.SystemSounds.Asterisk.Play()));
+        }));
+        Add(Button(animationsEnabled ? "Desactivar animaciones del menú" : "Activar animaciones del menú",
+            () => { animationsEnabled = !animationsEnabled; MusicSettings(); }));
     }
 
     void ApplyMusic()
@@ -776,6 +986,7 @@ public sealed class Nexus3Form : Form
 
     void About()
     {
+        SelectSection("Acerca de");
         Screen("Acerca de NEXUS", "Campaña Umbral Dimensional.");
         Hero("NEXUS", "UMBRAL DIMENSIONAL");
         Info("ARQUITECTURA", "Windows Forms en C# y .NET 8. Reutiliza las entidades originales Explorador y Anomalia.\nGuardado automático en AppData local. La aplicación de consola original permanece sin modificaciones. Atajos: Ctrl+1 a Ctrl+5 para navegar, Ctrl+L para la bitácora.", 145);

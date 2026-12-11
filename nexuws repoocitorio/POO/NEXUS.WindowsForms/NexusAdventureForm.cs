@@ -22,8 +22,10 @@ public sealed class NexusAdventureForm : Form
     private readonly string[] rows;
     private readonly int world;
     private readonly NexusTerrain terrain;
-    private readonly Func<int, int, bool> defend;
-    private readonly Func<int, int, char, bool> interact;
+    private readonly Func<int, int, char, bool> defend;
+    private readonly Func<SectorEvent[]?> refreshEvents;
+    private readonly Func<string> useMedkit;
+    private readonly Func<int, int, char, int, bool> interact;
     private readonly Func<string> hud;
     private readonly GameSurface surface = new() { Dock = DockStyle.Fill };
     private readonly Label info = new()
@@ -48,10 +50,13 @@ public sealed class NexusAdventureForm : Form
     private Point[] route = [];
     private float robotX = 2, robotY = 2;
 
-    public NexusAdventureForm(int world, string map, Func<int, int, char, bool> interact, Func<string> hud, Func<char, bool> canInteract, Func<int, int, bool> defend)
+    internal NexusAdventureForm(int world, string map, Func<int, int, char, int, bool> interact, Func<string> hud, Func<char, bool> canInteract, Func<int, int, char, bool> defend,
+        Func<SectorEvent[]?> refreshEvents, Func<string> useMedkit)
     {
         this.world = world;
         this.defend = defend;
+        this.refreshEvents = refreshEvents;
+        this.useMedkit = useMedkit;
         terrain = new NexusTerrain(NexusCampaign.Regions[world], world);
         this.interact = interact;
         this.hud = hud;
@@ -69,11 +74,12 @@ public sealed class NexusAdventureForm : Form
         timer.Tick += (_, _) =>
         {
             tick++;
+            if (tick % 20 == 0 && ApplyEvents()) UpdateInfo("Nueva rotación de actividades detectada. " + RouteHint());
             robotX += (px - robotX) * .3f;
             robotY += (py - robotY) * .3f;
             surface.Invalidate();
         };
-        Shown += (_, _) => { UpdateRoute(); timer.Start(); UpdateInfo(RouteHint()); };
+        Shown += (_, _) => { ApplyEvents(); UpdateRoute(); timer.Start(); UpdateInfo(RouteHint()); };
         Disposed += (_, _) =>
         {
             timer.Dispose();
@@ -107,9 +113,17 @@ public sealed class NexusAdventureForm : Form
                 e.SuppressKeyPress = true;
                 return;
             case Keys.H:
-                lumaTarget = lumaTarget == '◆' ? '⚠' : '◆';
+                lumaTarget = lumaTarget switch { '◆' => '⚠', '⚠' => NexusSectorEvents.Cache, _ => '◆' };
                 UpdateRoute();
                 UpdateInfo(RouteHint());
+                e.SuppressKeyPress = true;
+                return;
+            case Keys.B:
+                if (tick - lastActionTick >= 5)
+                {
+                    UpdateInfo(useMedkit());
+                    lastActionTick = tick;
+                }
                 e.SuppressKeyPress = true;
                 return;
             case Keys.M: showMiniMap = !showMiniMap; surface.Invalidate(); UpdateInfo(showMiniMap ? "Minimapa activado." : "Minimapa oculto."); return;
@@ -130,9 +144,13 @@ public sealed class NexusAdventureForm : Form
         px = nx; py = ny;
         movedAt = tick;
         UpdateRoute();
-        UpdateInfo(target == '◆' ? "Veta de cristal. Pulsa E para abrir la extracción." :
-            target == '⚠' ? "Amenaza dimensional. Pulsa E para abrir la defensa." :
-            RouteHint());
+        UpdateInfo(target switch
+        {
+            '◆' or NexusSectorEvents.Vein => "Veta de cristal. Pulsa E para abrir la extracción.",
+            '⚠' or NexusSectorEvents.Rift => "Amenaza dimensional. Pulsa E para abrir la defensa.",
+            NexusSectorEvents.Cache => "Caja de suministros. Pulsa E para recuperar su contenido.",
+            _ => RouteHint()
+        });
         surface.Invalidate();
     }
 
@@ -144,56 +162,76 @@ public sealed class NexusAdventureForm : Form
         surface.Invalidate();
     }
 
+    private bool ApplyEvents()
+    {
+        SectorEvent[]? events = refreshEvents();
+        if (events == null) return false;
+        for (int y = 0; y < rows.Length; y++)
+        {
+            var row = rows[y].ToCharArray();
+            for (int x = 0; x < row.Length; x++)
+                if (NexusSectorEvents.IsEvent(row[x])) row[x] = '.';
+            rows[y] = new string(row);
+        }
+        foreach (SectorEvent activity in events)
+            SetTile(activity.Position.X, activity.Position.Y, activity.Symbol);
+        UpdateRoute();
+        return true;
+    }
+
+    private void SetTile(int x, int y, char tile)
+    {
+        var row = rows[y].ToCharArray();
+        row[x] = tile;
+        rows[y] = new string(row);
+    }
+
     private void Interact()
     {
         char current = At(px, py);
-        if (current != '◆' && current != '⚠')
+        bool mine = current is '◆' or NexusSectorEvents.Vein;
+        bool defense = current is '⚠' or NexusSectorEvents.Rift;
+        if (!mine && !defense && current != NexusSectorEvents.Cache)
         {
-            UpdateInfo("Aquí no hay recursos ni riesgos. Acércate a un símbolo brillante.");
+            UpdateInfo("Aquí no hay una actividad. Sigue la ruta de LUMA.");
             return;
         }
         if (!canInteract(current))
         {
-            UpdateInfo("Energía insuficiente. Recarga en el centro IRIS.");
+            UpdateInfo("Energía insuficiente. Usa B si tienes un botiquín o recarga en IRIS.");
             return;
         }
 
+        int bonus = 0;
         timer.Stop();
         try
         {
-            if (!(current == '◆' ? Mine() : defend(px, py)))
+            if (mine)
             {
-                UpdateInfo(current == '◆' ? "Veta pendiente. Puedes volver a extraerla." :
-                    "Riesgo pendiente. Puedes volver a intentarlo.");
-                return;
+                using var activity = new NexusMiningForm(unchecked(world * 7823 + px * 197 + py * 491));
+                if (activity.ShowDialog(this) != DialogResult.OK) { UpdateInfo("Veta pendiente."); return; }
+                bonus = activity.Bonus;
+            }
+            if (defense && !defend(px, py, current)) { UpdateInfo("Amenaza pendiente."); return; }
+
+            if (interact(px, py, current, bonus))
+            {
+                SetTile(px, py, '.');
+                if (mine) lumaTarget = '⚠';
+                UpdateRoute();
+                UpdateInfo(mine ? $"Extracción completada. Bonificación de precisión: +{bonus} cristales." :
+                    defense ? "Amenaza neutralizada." : "Suministros recuperados.");
             }
         }
         finally { timer.Start(); }
-
-        if (interact(px, py, current))
-        {
-            var chars = rows[py].ToCharArray();
-            chars[px] = '.';
-            rows[py] = new string(chars);
-            if (current == '◆') lumaTarget = '⚠';
-            UpdateRoute();
-            UpdateInfo(current == '◆' ? "Veta agotada. Cristales añadidos al inventario." :
-                "Relé asegurado. Consulta el atlas al regresar a IRIS.");
-        }
         surface.Invalidate();
-    }
-
-    private bool Mine()
-    {
-        using var activity = new NexusMiningForm();
-        return activity.ShowDialog(this) == DialogResult.OK;
     }
 
     private void UpdateRoute() => route = NexusLuma.FindRoute(rows, new Point(px, py), lumaTarget);
 
     private string RouteHint()
     {
-        string target = lumaTarget == '◆' ? "una veta" : "un relé";
+        string target = lumaTarget switch { '◆' => "una veta", '⚠' => "una defensa", _ => "una caja" };
         if (route.Length == 0) return $"No detecto {target} al alcance. Usa H para cambiar de objetivo.";
         if (route.Length == 1) return $"Llegamos a {target}. Pulsa E para interactuar.";
         return $"Te marqué la ruta hasta {target}. Quedan {route.Length - 1} pasos.";
@@ -201,7 +239,7 @@ public sealed class NexusAdventureForm : Form
 
     private void UpdateInfo(string message) => info.Text =
         "LUMA  /  " + message + Environment.NewLine + hud() + Environment.NewLine +
-        "WASD: mover  ·  E: interactuar  ·  H: alternar veta / relé  ·  M: mapa  ·  +/-: zoom  ·  Esc: salir";
+        "WASD: mover  ·  E: interactuar  ·  H: actividad  ·  B: botiquín  ·  M: mapa  ·  +/-: zoom  ·  Esc: salir";
 
     private void DrawMiniMap(Graphics g)
     {
@@ -219,7 +257,7 @@ public sealed class NexusAdventureForm : Form
         for (int x = 0; x < NexusWorld.Width; x++)
         {
             char c = At(x, y);
-            g.FillRectangle(c == '~' ? water : c == '#' ? rock : c == '⚠' ? hazard : c == '◆' ? gem : land,
+            g.FillRectangle(c == '~' ? water : c == '#' ? rock : c is '⚠' or NexusSectorEvents.Rift ? hazard : c is '◆' or NexusSectorEvents.Vein ? gem : c == NexusSectorEvents.Cache ? Brushes.PaleGreen : land,
                 left + x * cell, top + y * cell, cell, cell);
         }
         foreach (Point step in route)
@@ -282,6 +320,7 @@ public sealed class NexusAdventureForm : Form
         using var baseBrush = new SolidBrush(Color.FromArgb(120, 196, 145));
         using var text = new Font("Segoe UI", 21, FontStyle.Bold);
 
+        terrain.BeginFrame(startX, startY, Tile, tick);
         for (int y = 0; y < count; y++)
         for (int x = 0; x < cols; x++)
         {
@@ -289,8 +328,16 @@ public sealed class NexusAdventureForm : Form
             char c = At(wx, wy);
             int left = x * Tile, top = y * Tile;
             var rect = new Rectangle(left, top, Tile, Tile);
-            terrain.Draw(g, rect, c, wx, wy, tick, c == '~' && At(wx, wy - 1) != '~');
-            if (c == '◆')
+            Shoreline edges = Shoreline.None;
+            if (c == '~')
+            {
+                if (At(wx, wy - 1) != '~') edges |= Shoreline.North;
+                if (At(wx + 1, wy) != '~') edges |= Shoreline.East;
+                if (At(wx, wy + 1) != '~') edges |= Shoreline.South;
+                if (At(wx - 1, wy) != '~') edges |= Shoreline.West;
+            }
+            terrain.Draw(g, rect, c, wx, wy, edges);
+            if (c is '◆' or NexusSectorEvents.Vein)
             {
                 Point[] gem = { new(left + 38, top + 11), new(left + 58, top + 36),
                     new(left + 38, top + 62), new(left + 18, top + 36) };
@@ -299,11 +346,17 @@ public sealed class NexusAdventureForm : Form
                 g.FillPolygon(Brushes.Teal,new Point[]{gem[0],gem[1],gem[2],new(left+38,top+36)});
                 g.DrawPolygon(Pens.White, gem);
             }
-            if (c == '⚠')
+            if (c is '⚠' or NexusSectorEvents.Rift)
             {
                 Point[] triangle = { new(left + 38, top + 10), new(left + 65, top + 59), new(left + 11, top + 59) };
                 g.FillPolygon(danger, triangle);
                 g.DrawString("!", text, Brushes.White, left + 30, top + 22);
+            }
+            if (c == NexusSectorEvents.Cache)
+            {
+                g.FillRectangle(Brushes.DarkSlateGray, left + 12, top + 27, 52, 33);
+                g.DrawRectangle(Pens.PaleGreen, left + 12, top + 27, 52, 33);
+                g.DrawString("+", text, Brushes.PaleGreen, left + 23, top + 24);
             }
             if (c == '⌂')
             {

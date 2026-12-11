@@ -14,7 +14,9 @@ internal static class NexusLuma
         queue.Enqueue(origin);
         while (queue.TryDequeue(out Point current))
         {
-            if (map[current.Y][current.X] == target)
+            char tile = map[current.Y][current.X];
+            if (tile == target || target == '◆' && tile == NexusSectorEvents.Vein ||
+                target == '⚠' && tile == NexusSectorEvents.Rift)
             {
                 var path = new List<Point> { current };
                 while (current != origin)

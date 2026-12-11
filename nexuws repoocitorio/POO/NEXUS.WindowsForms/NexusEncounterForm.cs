@@ -47,6 +47,12 @@ public sealed class NexusEncounterForm : Form
     private readonly int maxHp;
     private readonly bool finalRelay;
     private readonly int[] ammo;
+    private readonly int[] reserve;
+    private readonly Action persist;
+    private bool supplyDelivered;
+    private Color shotColor;
+    private AmmoType shotType;
+    private PointF[] arcTargets = [];
     private readonly NexusSave equipment;
     private int hp, selectedWeapon, wave = 1, spawned, destroyed, breaches;
     private bool bossStopped;
@@ -60,15 +66,17 @@ public sealed class NexusEncounterForm : Form
     private int Capacity => Weapon.Magazine + equipment.CapacitorUpgrade;
     private int WaveSize => 4 + tier + wave;
 
-    public NexusEncounterForm(int tier, NexusSave equipment, bool finalRelay = false)
+    public NexusEncounterForm(int tier, NexusSave equipment, bool finalRelay, Action persist)
     {
         this.tier = Math.Clamp(tier, 1, 5);
         this.equipment = equipment;
+        this.persist = persist;
         this.finalRelay = finalRelay;
         waves = this.tier < 3 ? 2 : finalRelay ? 4 : 3;
         hp = maxHp = 100 + 20 * equipment.ArmorUpgrade;
         life.Maximum = maxHp;
         ammo = NexusCampaign.Weapons.Select(weapon => weapon.Magazine + equipment.CapacitorUpgrade).ToArray();
+        reserve = NexusCampaign.Weapons.Select(weapon => weapon.Reserve).ToArray();
         Text = "NEXUS / Defensa dimensional";
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(940, 640);
@@ -105,8 +113,10 @@ public sealed class NexusEncounterForm : Form
     {
         switch (keyData)
         {
-            case Keys.D1: case Keys.D2: case Keys.D3: case Keys.D4:
+            case Keys.D1: case Keys.D2: case Keys.D3: case Keys.D4: case Keys.D5: case Keys.D6:
                 SelectWeapon((int)keyData - (int)Keys.D1); return true;
+            case Keys.B: Heal(); return true;
+            case Keys.F: Resupply(); return true;
             case Keys.Q: Assist(); return true;
             case Keys.H: ShowHint(); return true;
             case Keys.R: Reload(); return true;
@@ -130,10 +140,15 @@ public sealed class NexusEncounterForm : Form
         if (reloadTime > 0)
         {
             reloadTime -= dt;
-            if (reloadTime <= 0) ammo[selectedWeapon] = Capacity;
+            if (reloadTime <= 0)
+            {
+                int rounds = Math.Min(Capacity - ammo[selectedWeapon], reserve[selectedWeapon]);
+                ammo[selectedWeapon] += rounds;
+                reserve[selectedWeapon] -= rounds;
+            }
         }
 
-        if (firing && selectedWeapon == 3) Shoot(aim);
+        if (firing && Weapon.Ammo == AmmoType.Pulse) Shoot(aim);
 
         spawnDelay -= dt;
         if (spawned < WaveSize && spawnDelay <= 0)
@@ -190,7 +205,10 @@ public sealed class NexusEncounterForm : Form
         aim = beamEnd = location;
         ammo[selectedWeapon]--;
         shotCooldown = Weapon.Cooldown;
-        beamTime = .10;
+        beamTime = .14;
+        shotColor = Weapon.Beam;
+        shotType = Weapon.Ammo;
+        arcTargets = [];
         for (int i = threats.Count - 1; i >= 0; i--)
         {
             Threat threat = threats[i];
@@ -200,8 +218,56 @@ public sealed class NexusEncounterForm : Form
             float radius = threat.Radius + Weapon.Spread;
             if (dx * dx + dy * dy > radius * radius) continue;
             if (threat.Phased) continue;
+            if (shotType == AmmoType.Cryo) threat.Stunned = Math.Max(threat.Stunned, 1.05);
+            if (shotType == AmmoType.Arc)
+            {
+                ArcShot(i);
+                break;
+            }
             DamageThreat(i, Weapon.Damage);
-            if (Weapon.Spread < 40) break;
+            if (shotType != AmmoType.Ion) break;
+        }
+        UpdateHud();
+    }
+
+    private void ArcShot(int primary)
+    {
+        var target = threats[primary];
+        PointF impact = Center(target);
+        var nearby = threats.Where(other => other != target && !other.Phased)
+            .Select(other => (Threat: other, Point: Center(other)))
+            .Select(item => (item.Threat, item.Point, Range: Math.Max(Math.Abs(item.Point.X - impact.X), Math.Abs(item.Point.Y - impact.Y))))
+            .Where(item => item.Range < 112)
+            .OrderBy(item => item.Range).Take(2).ToArray();
+        beamEnd = impact;
+        arcTargets = nearby.Select(item => item.Point).ToArray();
+        DamageThreat(primary, Weapon.Damage);
+        foreach (var (other, _, _) in nearby) DamageThreat(threats.IndexOf(other), 1);
+    }
+
+    private void Heal()
+    {
+        if (equipment.Medkits == 0) tip = "No quedan botiquines para esta defensa.";
+        else if (hp >= maxHp) tip = "El blindaje está completo. Guarda el botiquín.";
+        else
+        {
+            equipment.Medkits--;
+            hp = Math.Min(maxHp, hp + 40);
+            persist();
+            tip = "Botiquín aplicado. Blindaje restaurado.";
+        }
+        UpdateHud();
+    }
+
+    private void Resupply()
+    {
+        if (supplyDelivered) tip = "La entrega de emergencia ya se usó en esta defensa.";
+        else if (reserve[selectedWeapon] > Weapon.Reserve / 2) tip = "Todavía tienes munición. Pídeme ayuda cuando baje la reserva.";
+        else
+        {
+            supplyDelivered = true;
+            reserve[selectedWeapon] += Weapon.Magazine * 3;
+            tip = "Munición entregada para el arma actual. Pulsa R para cargarla.";
         }
         UpdateHud();
     }
@@ -254,6 +320,12 @@ public sealed class NexusEncounterForm : Form
     private void Reload()
     {
         if (ammo[selectedWeapon] == Capacity || reloadTime > 0) return;
+        if (reserve[selectedWeapon] == 0)
+        {
+            tip = "Sin reserva. Cambia de arma o llama a LUMA con F.";
+            UpdateHud();
+            return;
+        }
         reloadTime = Weapon.Reload;
         UpdateHud();
     }
@@ -270,10 +342,11 @@ public sealed class NexusEncounterForm : Form
     {
         life.Value = hp;
         string weapon = reloadTime > 0 ? "Recargando…" : $"{Weapon.Name} {ammo[selectedWeapon]}/{Capacity}";
-        status.Text = $"Oleada {wave}/{waves}  ·  Enemigos nv. {EnemyLevel}  ·  Blindaje {hp}/{maxHp}  ·  {weapon}  ·  Bajas {destroyed}  ·  Fugas {breaches}\n" +
-            "Clic: disparar  ·  1–4: arma  ·  R: recargar  ·  Q: pulso  ·  H: consejo  ·  Esc: salir";
+        string reserveText = $"Reserva {reserve[selectedWeapon]}";
+        status.Text = $"Oleada {wave}/{waves}  ·  Enemigos nv. {EnemyLevel}  ·  Blindaje {hp}/{maxHp}  ·  {weapon}  ·  {reserveText}\n" +
+            "Clic: disparar  ·  1–6: arma  ·  R: recargar  ·  Q: pulso  ·  B: botiquín  ·  F: munición  ·  H: consejo";
         string charge = pulseCooldown > 0 ? $" · {pulseCooldown:0.0} s" : "";
-        luma.Text = $"LUMA  /  {pulses} pulsos{charge}      {tip}";
+        luma.Text = $"LUMA  /  {pulses} pulsos{charge} · {equipment.Medkits} botiquines     {tip}";
         arena.Invalidate();
     }
 
@@ -325,8 +398,20 @@ public sealed class NexusEncounterForm : Form
         g.FillRectangle(Brushes.Turquoise, muzzle.X - 4, muzzle.Y + 4, 8, 23);
         if (beamTime > 0)
         {
-            using var beam = new Pen(Weapon.Beam, Weapon.Spread >= 40 ? 7 : 3);
+            float thickness = shotType switch { AmmoType.Photon => 7, AmmoType.Ion => 4, AmmoType.Cryo => 5, _ => 3 };
+            using var glow = new Pen(Color.FromArgb(80, shotColor), thickness + 7);
+            using var beam = new Pen(shotColor, thickness);
+            g.DrawLine(glow, muzzle, beamEnd);
             g.DrawLine(beam, muzzle, beamEnd);
+            if (shotType == AmmoType.Ion)
+            {
+                foreach (int offset in new[] { -36, -17, 17, 36 })
+                    g.DrawLine(beam, muzzle, new PointF(beamEnd.X + offset, beamEnd.Y + Math.Abs(offset) / 4f));
+            }
+            if (shotType == AmmoType.Cryo)
+                g.DrawEllipse(beam, beamEnd.X - 12, beamEnd.Y - 12, 24, 24);
+            foreach (PointF branch in arcTargets)
+                g.DrawLines(beam, new PointF[] { beamEnd, new((beamEnd.X + branch.X) / 2 + 8, (beamEnd.Y + branch.Y) / 2 - 10), branch });
         }
         g.DrawEllipse(Pens.LightCyan, aim.X - 8, aim.Y - 8, 16, 16);
         g.DrawLine(Pens.LightCyan, aim.X-12, aim.Y, aim.X+12, aim.Y);
