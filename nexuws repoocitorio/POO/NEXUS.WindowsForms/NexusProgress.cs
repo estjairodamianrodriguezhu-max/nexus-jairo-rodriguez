@@ -25,6 +25,12 @@ public sealed class NexusSave
     public int ArmorUpgrade { get; set; }
     public int CapacitorUpgrade { get; set; }
     public NexusDailyContract DailyContract { get; set; } = new();
+    public bool EffectsEnabled { get; set; } = true;
+    public bool VoiceEnabled { get; set; } = true;
+    public bool RemixEnabled { get; set; } = true;
+    public int SurvivalBest { get; set; }
+    public int BossRushBestSeconds { get; set; }
+    public HashSet<string> TrainingCompleted { get; set; } = new();
     public int Medkits { get; set; } = 2;
     public HashSet<string> CompletedSectorEvents { get; set; } = new();
     public HashSet<int> UnlockedWeapons { get; set; } = new() { 0 };
@@ -156,6 +162,9 @@ END";
         data.StabilityUpgrade = Math.Clamp(data.StabilityUpgrade, 0, 5);
         data.ArmorUpgrade = Math.Clamp(data.ArmorUpgrade, 0, 3);
         data.CapacitorUpgrade = Math.Clamp(data.CapacitorUpgrade, 0, 3);
+        data.TrainingCompleted ??= new();
+        data.SurvivalBest = Math.Max(0, data.SurvivalBest);
+        data.BossRushBestSeconds = Math.Max(0, data.BossRushBestSeconds);
         data.DailyContract ??= new();
         data.Medkits = Math.Clamp(data.Medkits, 0, 12);
         data.CompletedSectorEvents ??= new();

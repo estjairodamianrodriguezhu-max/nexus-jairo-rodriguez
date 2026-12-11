@@ -38,10 +38,20 @@ public sealed class NexusAdventureForm : Form
     private int tick;
     private int lastActionTick = -20;
     private int facing;
-    private int movedAt = -20;
+    private readonly List<Keys> movement = [];
+    private int motionStarted = -20;
+    private int motionTicks = 7;
+    private int fromX = 2, fromY = 2;
+    private float cadetX = 2, cadetY = 2;
+    private float cameraX, cameraY;
+    private bool sprinting;
+    private int footfalls;
+    private readonly NexusParticles steps = new();
+    private readonly Action<GameCue> sfx;
+    private readonly bool training;
     private readonly Func<char, bool> canInteract;
     private readonly Bitmap[] explorer = LoadExplorer();
-    private readonly System.Windows.Forms.Timer timer = new() { Interval = 50 };
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = 25 };
     private const int Tile = 76;
     private int viewColumns = 11;
     private int viewRows = 7;
@@ -51,9 +61,12 @@ public sealed class NexusAdventureForm : Form
     private float robotX = 2, robotY = 2;
 
     internal NexusAdventureForm(int world, string map, Func<int, int, char, int, bool> interact, Func<string> hud, Func<char, bool> canInteract, Func<int, int, char, bool> defend,
-        Func<SectorEvent[]?> refreshEvents, Func<string> useMedkit)
+        Func<SectorEvent[]?> refreshEvents, Func<string> useMedkit, Action<GameCue> sfx, bool training = false)
     {
         this.world = world;
+        this.sfx = sfx;
+        this.training = training;
+        if (training) lumaTarget = NexusSectorEvents.Cache;
         this.defend = defend;
         this.refreshEvents = refreshEvents;
         this.useMedkit = useMedkit;
@@ -71,15 +84,15 @@ public sealed class NexusAdventureForm : Form
         Controls.Add(surface);
         Controls.Add(info);
         surface.Paint += Draw;
-        timer.Tick += (_, _) =>
+        timer.Tick += (_, _) => Animate();
+        Shown += (_, _) =>
         {
-            tick++;
-            if (tick % 20 == 0 && ApplyEvents()) UpdateInfo("Nueva rotación de actividades detectada. " + RouteHint());
-            robotX += (px - robotX) * .3f;
-            robotY += (py - robotY) * .3f;
-            surface.Invalidate();
+            ApplyEvents();
+            UpdateRoute();
+            sfx(GameCue.Portal);
+            timer.Start();
+            UpdateInfo(RouteHint());
         };
-        Shown += (_, _) => { ApplyEvents(); UpdateRoute(); timer.Start(); UpdateInfo(RouteHint()); };
         Disposed += (_, _) =>
         {
             timer.Dispose();
@@ -87,6 +100,8 @@ public sealed class NexusAdventureForm : Form
             foreach (var sprite in explorer) sprite.Dispose();
         };
         KeyDown += OnKey;
+        KeyUp += (_, e) => movement.Remove(e.KeyCode);
+        Deactivate += (_, _) => movement.Clear();
     }
 
     private char At(int x, int y)
@@ -95,17 +110,52 @@ public sealed class NexusAdventureForm : Form
         return rows[y][x];
     }
 
+    private static Point Direction(Keys key) => key switch
+    {
+        Keys.W or Keys.Up => new(0, -1), Keys.S or Keys.Down => new(0, 1),
+        Keys.A or Keys.Left => new(-1, 0), Keys.D or Keys.Right => new(1, 0), _ => Point.Empty
+    };
+
+    private void Animate()
+    {
+        tick++;
+        if (tick % 40 == 0 && ApplyEvents()) UpdateInfo("Nueva rotación de actividades detectada. " + RouteHint());
+        float fraction = Math.Clamp((tick - motionStarted) / (float)motionTicks, 0, 1);
+        float blend = fraction * fraction * (3 - 2 * fraction);
+        cadetX = fromX + (px - fromX) * blend;
+        cadetY = fromY + (py - fromY) * blend;
+        if (fraction >= 1 && movement.Count > 0 && ActiveForm == this)
+            TryMove(Direction(movement[^1]));
+        else if (fraction >= 1 && movement.Count == 0) sprinting = false;
+        robotX += (cadetX - robotX) * .17f;
+        robotY += (cadetY - robotY) * .17f;
+        float targetX = Math.Clamp(cadetX - viewColumns / 2, 0, NexusWorld.Width - viewColumns);
+        float targetY = Math.Clamp(cadetY - viewRows / 2, 0, NexusWorld.Height - viewRows);
+        cameraX += (targetX - cameraX) * .36f;
+        cameraY += (targetY - cameraY) * .36f;
+        steps.Advance(.025);
+        surface.Invalidate();
+    }
+
     private void OnKey(object? sender, KeyEventArgs e)
     {
-        int dx = 0, dy = 0;
+        Point direction = Direction(e.KeyCode);
+        if (direction != Point.Empty)
+        {
+            // Preserve KeyUp to release held keys even when Windows repeats a key.
+            e.Handled = true;
+            if (!movement.Contains(e.KeyCode))
+            {
+                movement.Add(e.KeyCode);
+                if (tick - motionStarted >= motionTicks) TryMove(direction);
+            }
+            return;
+        }
+
         switch (e.KeyCode)
         {
-            case Keys.W: case Keys.Up: dy = -1; break;
-            case Keys.S: case Keys.Down: dy = 1; break;
-            case Keys.A: case Keys.Left: dx = -1; break;
-            case Keys.D: case Keys.Right: dx = 1; break;
             case Keys.E: case Keys.Space:
-                if (tick - lastActionTick >= 5)
+                if (tick - lastActionTick >= 10)
                 {
                     Interact();
                     lastActionTick = tick;
@@ -119,7 +169,7 @@ public sealed class NexusAdventureForm : Form
                 e.SuppressKeyPress = true;
                 return;
             case Keys.B:
-                if (tick - lastActionTick >= 5)
+                if (tick - lastActionTick >= 10)
                 {
                     UpdateInfo(useMedkit());
                     lastActionTick = tick;
@@ -132,17 +182,35 @@ public sealed class NexusAdventureForm : Form
             case Keys.Escape: Close(); return;
             default: return;
         }
-        e.SuppressKeyPress = true;
-        facing = dx < 0 ? 2 : dx > 0 ? 3 : dy < 0 ? 1 : 0;
-        int nx = px + dx, ny = py + dy;
+    }
+
+    private void TryMove(Point step)
+    {
+        facing = step.X < 0 ? 2 : step.X > 0 ? 3 : step.Y < 0 ? 1 : 0;
+        int nx = px + step.X, ny = py + step.Y;
         char target = At(nx, ny);
-        if (target == '#' || target == '~')
+        if (target is '#' or '~')
         {
-            UpdateInfo("Terreno bloqueado: busca otro camino.");
+            if (tick - motionStarted >= 12) UpdateInfo("Terreno bloqueado. Busca otro camino.");
             return;
         }
-        px = nx; py = ny;
-        movedAt = tick;
+
+        fromX = px;
+        fromY = py;
+        px = nx;
+        py = ny;
+        motionStarted = tick;
+        bool sprint = (ModifierKeys & Keys.Shift) != Keys.None;
+        footfalls++;
+        bool wet = world != 3 && (At(nx + 1, ny) == '~' || At(nx - 1, ny) == '~' ||
+            At(nx, ny + 1) == '~' || At(nx, ny - 1) == '~');
+        if (sprint && !sprinting) sfx(GameCue.Boost);
+        else if (!sprint || footfalls % 2 == 0) sfx(wet ? GameCue.Splash : GameCue.Step);
+        sprinting = sprint;
+        motionTicks = sprint ? 4 : 7;
+        Color dust = world == 4 ? Color.LightSkyBlue : world == 3 ? Color.Orange : Color.BurlyWood;
+        steps.Burst(new PointF(fromX * Tile + Tile / 2, fromY * Tile + Tile / 2 + 22),
+            dust, sprint ? 9 : 4, sprint ? 71 : 34, 2.4f, .38);
         UpdateRoute();
         UpdateInfo(target switch
         {
@@ -151,7 +219,6 @@ public sealed class NexusAdventureForm : Form
             NexusSectorEvents.Cache => "Caja de suministros. Pulsa E para recuperar su contenido.",
             _ => RouteHint()
         });
-        surface.Invalidate();
     }
 
     private void ChangeZoom(int direction)
@@ -208,7 +275,7 @@ public sealed class NexusAdventureForm : Form
         {
             if (mine)
             {
-                using var activity = new NexusMiningForm(unchecked(world * 7823 + px * 197 + py * 491));
+                using var activity = new NexusMiningForm(unchecked(world * 7823 + px * 197 + py * 491), sfx);
                 if (activity.ShowDialog(this) != DialogResult.OK) { UpdateInfo("Veta pendiente."); return; }
                 bonus = activity.Bonus;
             }
@@ -217,6 +284,9 @@ public sealed class NexusAdventureForm : Form
             if (interact(px, py, current, bonus))
             {
                 SetTile(px, py, '.');
+                steps.Burst(new PointF(px * Tile + Tile / 2, py * Tile + Tile / 2), Color.Aquamarine, 21, 108, 3);
+                sfx(defense ? GameCue.Mission : GameCue.Recovery);
+                if (training && current == NexusSectorEvents.Cache) DialogResult = DialogResult.OK;
                 if (mine) lumaTarget = '⚠';
                 UpdateRoute();
                 UpdateInfo(mine ? $"Extracción completada. Bonificación de precisión: +{bonus} cristales." :
@@ -239,7 +309,7 @@ public sealed class NexusAdventureForm : Form
 
     private void UpdateInfo(string message) => info.Text =
         "LUMA  /  " + message + Environment.NewLine + hud() + Environment.NewLine +
-        "WASD: mover  ·  E: interactuar  ·  H: actividad  ·  B: botiquín  ·  M: mapa  ·  +/-: zoom  ·  Esc: salir";
+        "WASD: mover  ·  Mayús: correr  ·  E: usar  ·  H: ruta  ·  B: botiquín  ·  M: mapa  ·  +/-: zoom";
 
     private void DrawMiniMap(Graphics g)
     {
@@ -267,7 +337,7 @@ public sealed class NexusAdventureForm : Form
         g.DrawString(NexusCampaign.Regions[world].Code + "  /  MAPA 40 × 30", font, Brushes.White, left, top + NexusWorld.Height * cell + 3);
     }
 
-    private static Bitmap[] LoadExplorer()
+    internal static Bitmap[] LoadExplorer()
     {
         using var stream = typeof(NexusAdventureForm).Assembly.GetManifestResourceStream("Nexus.Explorer")!;
         using var sheet = new Bitmap(stream);
@@ -305,24 +375,26 @@ public sealed class NexusAdventureForm : Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Color.FromArgb(5, 12, 26));
         int cols = viewColumns, count = viewRows;
-        int startX = Math.Clamp(px - cols / 2, 0, Math.Max(0, NexusWorld.Width - cols));
-        int startY = Math.Clamp(py - count / 2, 0, Math.Max(0, NexusWorld.Height - count));
+        float trackX = Math.Clamp(cameraX, 0, NexusWorld.Width - cols);
+        float trackY = Math.Clamp(cameraY, 0, NexusWorld.Height - count);
+        int startX = (int)trackX, startY = (int)trackY;
+        float slideX = (trackX - startX) * Tile, slideY = (trackY - startY) * Tile;
         float scale = Math.Min((surface.ClientSize.Width - 24f) / (cols * Tile),
             (surface.ClientSize.Height - 24f) / (count * Tile));
         if (scale <= 0) return;
         float ox = (surface.ClientSize.Width - cols * Tile * scale) / 2f;
         float oy = (surface.ClientSize.Height - count * Tile * scale) / 2f;
-        g.TranslateTransform(ox, oy);
+        GraphicsState viewport = g.Save();
+        g.SetClip(new RectangleF(ox, oy, cols * Tile * scale, count * Tile * scale));
+        g.TranslateTransform(ox - slideX * scale, oy - slideY * scale);
         g.ScaleTransform(scale, scale);
+        g.InterpolationMode = InterpolationMode.HighQualityBilinear;
 
-        using var crystal = new SolidBrush(Color.FromArgb(60, 239, 255));
-        using var danger = new SolidBrush(Color.FromArgb(247, 92, 70));
-        using var baseBrush = new SolidBrush(Color.FromArgb(120, 196, 145));
-        using var text = new Font("Segoe UI", 21, FontStyle.Bold);
-
-        terrain.BeginFrame(startX, startY, Tile, tick);
-        for (int y = 0; y < count; y++)
-        for (int x = 0; x < cols; x++)
+        terrain.BeginFrame(startX, startY, Tile, tick / 2);
+        int columnsToDraw = Math.Min(cols + 1, NexusWorld.Width - startX);
+        int rowsToDraw = Math.Min(count + 1, NexusWorld.Height - startY);
+        for (int y = 0; y < rowsToDraw; y++)
+        for (int x = 0; x < columnsToDraw; x++)
         {
             int wx = startX + x, wy = startY + y;
             char c = At(wx, wy);
@@ -337,66 +409,70 @@ public sealed class NexusAdventureForm : Form
                 if (At(wx - 1, wy) != '~') edges |= Shoreline.West;
             }
             terrain.Draw(g, rect, c, wx, wy, edges);
-            if (c is '◆' or NexusSectorEvents.Vein)
-            {
-                Point[] gem = { new(left + 38, top + 11), new(left + 58, top + 36),
-                    new(left + 38, top + 62), new(left + 18, top + 36) };
-                using (var halo = new SolidBrush(Color.FromArgb(65,60,239,255))) g.FillEllipse(halo,left+5,top+5,66,66);
-                g.FillPolygon(crystal, gem);
-                g.FillPolygon(Brushes.Teal,new Point[]{gem[0],gem[1],gem[2],new(left+38,top+36)});
-                g.DrawPolygon(Pens.White, gem);
-            }
-            if (c is '⚠' or NexusSectorEvents.Rift)
-            {
-                Point[] triangle = { new(left + 38, top + 10), new(left + 65, top + 59), new(left + 11, top + 59) };
-                g.FillPolygon(danger, triangle);
-                g.DrawString("!", text, Brushes.White, left + 30, top + 22);
-            }
-            if (c == NexusSectorEvents.Cache)
-            {
-                g.FillRectangle(Brushes.DarkSlateGray, left + 12, top + 27, 52, 33);
-                g.DrawRectangle(Pens.PaleGreen, left + 12, top + 27, 52, 33);
-                g.DrawString("+", text, Brushes.PaleGreen, left + 23, top + 24);
-            }
-            if (c == '⌂')
-            {
-                g.FillRectangle(baseBrush, left + 18, top + 30, 40, 29);
-                g.DrawString("⌂", text, Brushes.White, left + 23, top + 10);
-            }
-            if (c == '●') g.FillEllipse(Brushes.Gold, left + 25, top + 25, 26, 26);
-            if (c == '?') g.DrawString("?", text, Brushes.DimGray, left + 27, top + 18);
         }
+        for (int y = 0; y < rowsToDraw; y++)
+        for (int x = 0; x < columnsToDraw; x++)
+            DrawScenery(g, x * Tile, y * Tile, startX + x, startY + y, At(startX + x, startY + y));
 
         using var trail = new SolidBrush(Color.FromArgb(180, Color.Aquamarine));
         foreach (Point step in route.Skip(1))
         {
-            if (step.X < startX || step.Y < startY || step.X >= startX + cols || step.Y >= startY + count) continue;
+            if (step.X < startX || step.Y < startY || step.X >= startX + columnsToDraw || step.Y >= startY + rowsToDraw) continue;
             int centerX = (step.X - startX) * Tile + Tile / 2;
             int centerY = (step.Y - startY) * Tile + Tile / 2 + 14;
             g.FillEllipse(trail, centerX - 4, centerY - 4, 8, 8);
         }
 
-        int cx = (px - startX) * Tile + Tile / 2;
-        int cy = (py - startY) * Tile + Tile / 2;
-        int sinceMove = tick - movedAt;
-        float bob = sinceMove < 7 ? (float)Math.Sin(sinceMove * .85) * 3 : (float)Math.Sin(tick * .13) * .7f;
-        using var shadow = new SolidBrush(Color.FromArgb(130, 0, 0, 0));
-        g.FillEllipse(shadow, cx - 23, cy + 21, 46, 13);
+        steps.Draw(g, -startX * Tile, -startY * Tile);
+        float cx = (cadetX - startX) * Tile + Tile / 2;
+        float cy = (cadetY - startY) * Tile + Tile / 2;
+        int sinceMove = tick - motionStarted;
+        float bob = sinceMove < motionTicks ? -(float)Math.Sin(sinceMove * Math.PI / motionTicks) * (sprinting ? 8 : 4) :
+            (float)Math.Sin(tick * .12) * .65f;
+        using var shadow = new SolidBrush(Color.FromArgb(153, 0, 0, 0));
+        g.FillEllipse(shadow, cx - 24, cy + 21, 48, 13);
         var sprite = explorer[facing];
         const int height = 94;
         float width = height * (float)sprite.Width / sprite.Height;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        if (sprinting && sinceMove < motionTicks)
+        {
+            using var aura = new SolidBrush(Color.FromArgb(46, 101, 250, 231));
+            g.FillEllipse(aura, cx - 30, cy - 1, 60, 26);
+        }
         g.DrawImage(sprite, cx - width / 2, cy + 28 - height + bob, width, height);
-        DrawAtmosphere(g, cols * Tile, count * Tile);
-        GraphicsState robotClip = g.Save();
-        g.SetClip(new Rectangle(0, 0, cols * Tile, count * Tile));
         float robotSide = cx > (cols - 1) * Tile ? -35 : 35;
         NexusLuma.Draw(g, (robotX - startX) * Tile + Tile / 2 + robotSide,
             (robotY - startY) * Tile + Tile / 2 - 28, .66f, tick);
-        g.Restore(robotClip);
-        g.ResetTransform();
+        g.TranslateTransform(slideX, slideY);
+        DrawAtmosphere(g, cols * Tile, count * Tile);
+        g.Restore(viewport);
         if (showMiniMap) DrawMiniMap(g);
     }
+    private void DrawScenery(Graphics g, int left, int top, int x, int y, char tile)
+    {
+        int asset = tile switch
+        {
+            '◆' or NexusSectorEvents.Vein => 0,
+            '⚠' or NexusSectorEvents.Rift or '⌂' => 1,
+            NexusSectorEvents.Cache => 2,
+            '.' when (x * 53 + y * 19) % 19 == 0 => world == 4 ? 4 : world == 3 ? 5 : 3,
+            '#' when (x * 11 + y * 79) % 4 == 0 => world == 4 ? 4 : world == 3 ? 5 : 3,
+            _ => -1
+        };
+        if (asset < 0) return;
+        float intensity = .5f + .5f * (float)Math.Sin(tick * .12 + x * .73 + y);
+        bool objective = tile is '◆' or '⚠' or NexusSectorEvents.Vein or NexusSectorEvents.Rift or NexusSectorEvents.Cache;
+        using var shadow = new SolidBrush(Color.FromArgb(128, 0, 0, 0));
+        g.FillEllipse(shadow, left + 12, top + 50, 52, 19);
+        if (objective)
+        {
+            Color signal = asset == 0 ? Color.Cyan : asset == 1 ? Color.OrangeRed : Color.PaleGreen;
+            using var halo = new Pen(Color.FromArgb(75 + (int)(90 * intensity), signal), 1.6f);
+            g.DrawEllipse(halo, left + 7, top + 41, 62, 31);
+        }
+        NexusArt.DrawProp(g, asset, new RectangleF(left - 11, top - 13, 98, 92));
+    }
+
     private void DrawAtmosphere(Graphics g, int width, int height)
     {
         var bounds = new Rectangle(0, 0, width, height);
@@ -410,15 +486,25 @@ public sealed class NexusAdventureForm : Form
         using var haze = new LinearGradientBrush(bounds, mist, Color.FromArgb(55, 3, 10, 24), 82f);
         g.FillRectangle(haze, bounds);
 
-        using var particles = new SolidBrush(world == 3 ? Color.FromArgb(145, 255, 167, 68) :
-            Color.FromArgb(90, 210, 239, 249));
-        for (int i = 0; i < 27; i++)
+        Color accent = world switch
+        {
+            1 => Color.LightSkyBlue, 2 => Color.LightGreen, 3 => Color.Orange, 4 => Color.Azure, _ => Color.PaleTurquoise
+        };
+        using var particles = new SolidBrush(Color.FromArgb(world == 3 ? 165 : 112, accent));
+        using var rain = new Pen(Color.FromArgb(97, accent), 1.2f);
+        for (int i = 0; i < 36; i++)
         {
             int x = (i * 311 + tick * (i % 3 + 1)) % width;
-            int y = (i * 157 + tick * (world == 4 ? 2 : 1)) % height;
-            float size = 1 + i % 4;
-            g.FillEllipse(particles, x, y, size, size);
+            int y = (i * 157 + tick * (world == 1 ? 8 : world == 4 ? 2 : 1)) % height;
+            if (world == 1)
+            {
+                g.DrawLine(rain, x, y, x - 5, y + 12);
+                continue;
+            }
+            float size = 1 + i % 3;
+            g.FillEllipse(particles, x, world == 3 ? height - y : y, size, size);
         }
+
     }
 
 }

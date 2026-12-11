@@ -1,64 +1,140 @@
-using System;
-using System.IO;
-using System.Media;
+using NAudio.Wave;
 
 namespace NEXUS.WindowsForms;
 
-// Original ambient synthesizer loop generated locally. No copyrighted audio files needed.
-public sealed class NexusMusic : IDisposable
+internal sealed class NexusMusic : IDisposable
 {
-    private readonly Dictionary<int, short[]> tracks = new();
-    private SoundPlayer? player;
-    private int currentTrack = -1;
-    private MemoryStream? stream;
-    public bool Enabled { get; private set; }
-    public int Volume { get; private set; } = 65;
-
-    public void Set(bool enabled, int volume, int track = 0)
+    private sealed class Mixer : ISampleProvider
     {
-        volume = Math.Clamp(volume, 0, 100);
-        if (track == currentTrack && Enabled == enabled && Volume == volume &&
-            (player != null || !enabled || volume == 0)) return;
-        Stop();
-        currentTrack = track;
-        Enabled = enabled;
-        Volume = volume;
-        if (!Enabled || Volume == 0) return;
-        const int rate = NexusSoundtrack.Rate;
-        if (!tracks.TryGetValue(track, out var loop))
+        private sealed class Voice(short[] samples)
         {
-            loop = NexusSoundtrack.Render(track);
-            tracks.Add(track, loop);
+            public short[] Samples { get; } = samples;
+            public int Position { get; set; }
         }
-        int samples = loop.Length;
-        stream = new MemoryStream();
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true))
-        {
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
-            writer.Write(36 + samples * 2);
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
-            writer.Write(16); writer.Write((short)1); writer.Write((short)1);
-            writer.Write(rate); writer.Write(rate * 2); writer.Write((short)2); writer.Write((short)16);
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));
-            writer.Write(samples * 2);
-            foreach (short sample in loop)
-                writer.Write((short)(sample * Volume / 100));
 
+        private readonly List<Voice> voices = [];
+        private short[]? music;
+        private int position;
+        private float volume;
+        private bool effects = true;
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(NexusSoundtrack.Rate, 1);
+
+        public void SetMusic(short[]? track, float gain)
+        {
+            lock (voices)
+            {
+                if (!ReferenceEquals(track, music)) position = 0;
+                music = track;
+                volume = gain;
+            }
         }
-        stream.Position = 0;
-        player = new SoundPlayer(stream);
-        player.Load();
-        player.PlayLooping();
+
+        public void SetEffects(bool on)
+        {
+            lock (voices)
+            {
+                effects = on;
+                if (!on) voices.Clear();
+            }
+        }
+
+        public void Play(short[] cue)
+        {
+            lock (voices)
+            {
+                if (!effects) return;
+                if (voices.Count >= 14) voices.RemoveAt(0);
+                voices.Add(new Voice(cue));
+            }
+        }
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            lock (voices)
+            {
+                for (int i = offset; i < offset + count; i++)
+                {
+                    float sample = 0;
+                    if (music != null)
+                    {
+                        sample = music[position++] * volume;
+                        if (position == music.Length) position = 0;
+                    }
+                    for (int j = voices.Count - 1; j >= 0; j--)
+                    {
+                        Voice voice = voices[j];
+                        sample += voice.Samples[voice.Position++] * (.32f / short.MaxValue);
+                        if (voice.Position == voice.Samples.Length) voices.RemoveAt(j);
+                    }
+                    buffer[i] = Math.Clamp(sample, -.98f, .98f);
+                }
+            }
+            return count;
+        }
     }
 
-    public void Stop()
+    private readonly Mixer mixer = new();
+    private readonly Dictionary<int, short[]> tracks = [];
+    private readonly Dictionary<GameCue, short[]> cues = [];
+    private WaveOutEvent? output;
+    private bool failed;
+    private bool effectsEnabled = true;
+
+    public void Set(bool enabled, int volume, int track = 0, bool remix = false)
     {
-        player?.Stop();
-        player?.Dispose();
-        player = null;
-        stream?.Dispose();
-        stream = null;
+        short[]? loop = null;
+        if (enabled && volume > 0)
+        {
+            int key = track * 2 + (remix ? 1 : 0);
+            if (!tracks.TryGetValue(key, out loop))
+            {
+                loop = NexusSoundtrack.Render(track, remix);
+                tracks[key] = loop;
+            }
+            Start();
+        }
+        mixer.SetMusic(loop, Math.Clamp(volume, 0, 100) * (.0055f / short.MaxValue));
     }
 
-    public void Dispose() => Stop();
+    public void SetEffects(bool enabled)
+    {
+        effectsEnabled = enabled;
+        mixer.SetEffects(enabled);
+    }
+
+    public void Play(GameCue cue)
+    {
+        if (!effectsEnabled) return;
+        Start();
+        if (failed) return;
+        if (!cues.TryGetValue(cue, out short[]? sound))
+        {
+            sound = NexusSoundtrack.RenderCue(cue);
+            cues[cue] = sound;
+        }
+        mixer.Play(sound);
+    }
+
+    private void Start()
+    {
+        if (failed || output != null) return;
+        var device = new WaveOutEvent { DesiredLatency = 75, NumberOfBuffers = 3 };
+        try
+        {
+            device.Init(new NAudio.Wave.SampleProviders.SampleToWaveProvider16(mixer));
+            device.Play();
+            output = device;
+        }
+        catch (Exception)
+        {
+            device.Dispose();
+            failed = true;
+        }
+    }
+
+    public void Dispose()
+    {
+        output?.Dispose();
+        output = null;
+    }
 }

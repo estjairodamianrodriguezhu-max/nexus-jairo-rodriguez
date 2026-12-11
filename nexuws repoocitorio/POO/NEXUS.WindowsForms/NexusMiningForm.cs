@@ -12,6 +12,7 @@ internal sealed class NexusMiningForm : Form
     private readonly Label status = new() { Dock = DockStyle.Bottom, Height = 50, TextAlign = ContentAlignment.MiddleCenter };
     private readonly FlowLayoutPanel inputs = new() { Dock = DockStyle.Bottom, Height = 65, Padding = new Padding(12), WrapContents = false };
     private readonly TrackBar tuner = new() { Width = 310, Minimum = 20, Maximum = 90, Value = 38, TickFrequency = 10 };
+    private readonly Action<GameCue> sfx;
     private readonly int frequency;
     private readonly int[] sequence;
     private Stage stage;
@@ -29,8 +30,9 @@ internal sealed class NexusMiningForm : Form
         }
     }
 
-    public NexusMiningForm(int seed)
+    public NexusMiningForm(int seed, Action<GameCue> sfx)
     {
+        this.sfx = sfx;
         var rng = new Random(seed);
         frequency = rng.Next(32, 82);
         sequence = Enumerable.Range(0, 4).Select(_ => rng.Next(1, 5)).ToArray();
@@ -123,7 +125,7 @@ internal sealed class NexusMiningForm : Form
 
     private void Scan()
     {
-        if (Math.Abs(tuner.Value - frequency) <= 3) { SetStage(Stage.Cut); return; }
+        if (Math.Abs(tuner.Value - frequency) <= 3) { sfx(GameCue.Scan); SetStage(Stage.Cut); return; }
         mistakes++;
         status.Text = tuner.Value < frequency ? "La veta responde a una frecuencia más alta." : "Baja la frecuencia del escáner.";
     }
@@ -136,6 +138,7 @@ internal sealed class NexusMiningForm : Form
             status.Text = "Fuera de la zona. Espera al próximo cruce e inténtalo otra vez.";
             return;
         }
+        sfx(GameCue.Cut);
         cuts++;
         if (cuts == 2) SetStage(Stage.Stabilize);
         else { clock.Restart(); status.Text = "Primer corte hecho. La zona de corte se desplazó."; }
@@ -161,8 +164,9 @@ internal sealed class NexusMiningForm : Form
             status.Text = "La secuencia se reinició. Observa el orden antes de volver a probar.";
             return;
         }
+        sfx(GameCue.Lock);
         entered++;
-        if (entered == sequence.Length) SetStage(Stage.Complete);
+        if (entered == sequence.Length) { sfx(GameCue.Recovery); SetStage(Stage.Complete); }
         else Invalidate();
     }
 

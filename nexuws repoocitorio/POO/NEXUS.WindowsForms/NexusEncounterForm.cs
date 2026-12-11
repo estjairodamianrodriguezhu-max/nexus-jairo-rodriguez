@@ -9,20 +9,30 @@ public sealed class NexusEncounterForm : Form
         public Arena() { DoubleBuffered = true; ResizeRedraw = true; }
     }
 
-    private sealed class Threat(float x, Enemy kind, int level, float y = .07f)
+    private sealed class Threat(float x, Enemy kind, int level, float y = .07f, bool commander = false)
     {
         public float Lane { get; } = x;
         public float Y { get; set; } = y;
         public Enemy Kind { get; } = kind;
         public EnemyProfile Profile { get; } = NexusBestiary.Profile(kind);
         public int Level { get; } = level;
-        public int Armor { get; set; } = NexusBestiary.Profile(kind).Health(level);
+        public bool Commander { get; } = commander;
+        public int MaxArmor { get; } = NexusBestiary.Profile(kind).Health(level) * (commander ? 2 : 1) + (commander ? 2 : 0);
+        public int Armor { get; set; } = NexusBestiary.Profile(kind).Health(level) * (commander ? 2 : 1) + (commander ? 2 : 0);
+        public double HitFlash { get; set; }
         public double Age { get; set; }
         public double Stunned { get; set; }
         public bool Phased => Kind == Enemy.Specter && Stunned <= 0 && Age % 1.6 >= 1.08;
-        public float Radius => Profile.Radius;
+        public float Radius => Profile.Radius * (Commander ? 1.2f : 1f);
     }
 
+    private readonly NexusParticles particles = new();
+    private readonly Bitmap[] cadet = NexusAdventureForm.LoadExplorer();
+    private readonly Action<GameCue> sfx;
+    private readonly DefenseMode mode;
+    public int ClearedWaves { get; private set; }
+    public int DurationSeconds => Math.Max(1, (int)Math.Ceiling(elapsed));
+    private double breachFlash;
     private readonly Arena arena = new() { Dock = DockStyle.Fill, Cursor = Cursors.Cross };
     private readonly ProgressBar life = new() { Dock = DockStyle.Bottom, Height = 17, Value = 100 };
     private readonly Label status = new()
@@ -59,25 +69,28 @@ public sealed class NexusEncounterForm : Form
     private bool firing;
     private int pulses = 2;
     private double pulseCooldown, pulseFlash;
-    private int EnemyLevel => NexusBestiary.Level(tier, wave);
+    private int EnemyLevel => NexusModes.EnemyLevel(mode, tier, wave);
     private double lastFrame, spawnDelay = 1.4, shotCooldown, reloadTime, beamTime, elapsed;
     private PointF aim, beamEnd;
     private NexusWeapon Weapon => NexusCampaign.Weapons[selectedWeapon];
     private int Capacity => Weapon.Magazine + equipment.CapacitorUpgrade;
-    private int WaveSize => 4 + tier + wave;
+    private int WaveSize => NexusModes.WaveSize(mode, tier, wave);
 
-    public NexusEncounterForm(int tier, NexusSave equipment, bool finalRelay, Action persist)
+    internal NexusEncounterForm(int tier, NexusSave equipment, bool finalRelay, Action persist,
+        Action<GameCue> sfx, DefenseMode mode = DefenseMode.Campaign)
     {
         this.tier = Math.Clamp(tier, 1, 5);
         this.equipment = equipment;
+        this.mode = mode;
+        this.sfx = sfx;
         this.persist = persist;
         this.finalRelay = finalRelay;
-        waves = this.tier < 3 ? 2 : finalRelay ? 4 : 3;
+        waves = NexusModes.WaveLimit(mode, this.tier, finalRelay);
         hp = maxHp = 100 + 20 * equipment.ArmorUpgrade;
         life.Maximum = maxHp;
         ammo = NexusCampaign.Weapons.Select(weapon => weapon.Magazine + equipment.CapacitorUpgrade).ToArray();
         reserve = NexusCampaign.Weapons.Select(weapon => weapon.Reserve).ToArray();
-        Text = "NEXUS / Defensa dimensional";
+        Text = "NEXUS / " + NexusModes.Name(mode);
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(940, 640);
         MinimumSize = new Size(680, 470);
@@ -105,8 +118,12 @@ public sealed class NexusEncounterForm : Form
         arena.MouseCaptureChanged += (_, _) => { if (!arena.Capture) firing = false; };
         Deactivate += (_, _) => firing = false;
         timer.Tick += (_, _) => Advance();
-        Shown += (_, _) => { UpdateHud(); clock.Start(); timer.Start(); };
-        FormClosed += (_, _) => timer.Dispose();
+        Shown += (_, _) => { UpdateHud(); sfx(GameCue.Wave); clock.Start(); timer.Start(); };
+        Disposed += (_, _) =>
+        {
+            timer.Dispose();
+            foreach (Bitmap image in cadet) image.Dispose();
+        };
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -137,6 +154,8 @@ public sealed class NexusEncounterForm : Form
         beamTime -= dt;
         pulseCooldown -= dt;
         pulseFlash -= dt;
+        breachFlash -= dt;
+        particles.Advance(dt);
         if (reloadTime > 0)
         {
             reloadTime -= dt;
@@ -153,32 +172,56 @@ public sealed class NexusEncounterForm : Form
         spawnDelay -= dt;
         if (spawned < WaveSize && spawnDelay <= 0)
         {
-            bool boss = finalRelay && wave == waves && spawned == WaveSize - 1;
-            Enemy kind = NexusBestiary.Spawn(tier, wave, spawned, boss);
-            threats.Add(new Threat(boss ? .5f : .14f + random.NextSingle() * .72f, kind, EnemyLevel));
+            Enemy kind = NexusModes.Spawn(mode, tier, wave, spawned, finalRelay);
+            bool commander = NexusModes.IsCommander(mode, tier, wave, spawned);
+            threats.Add(new Threat(kind == Enemy.Core || commander ? .5f : .14f + random.NextSingle() * .72f,
+                kind, EnemyLevel, commander: commander));
             if (explained.Add(kind)) tip = NexusBestiary.Profile(kind).Tip;
+            if (commander || kind == Enemy.Core)
+            {
+                sfx(GameCue.Portal);
+                tip = $"¡{NexusBestiary.Profile(kind).Name} en el campo! Prioriza al jefe antes de que llegue al relé.";
+            }
             spawned++;
-            spawnDelay = 1.19 - tier * .065 - wave * .038;
+            spawnDelay = mode == DefenseMode.Training ? 1.5 : Math.Max(.41, 1.19 - tier * .065 - wave * .038);
         }
         for (int i = threats.Count - 1; i >= 0; i--)
         {
             Threat threat = threats[i];
             threat.Age += dt;
             threat.Stunned -= dt;
+            threat.HitFlash -= dt;
             float speed = threat.Profile.Speed + (threat.Level - 1) * .006f;
             if (threat.Kind == Enemy.Raptor && threat.Y > .48f) speed *= 1.7f;
+            if (mode == DefenseMode.Training) speed *= .70f;
             threat.Y += (float)dt * speed * (threat.Stunned > 0 ? .30f : 1f);
             if (threat.Y < .87f) continue;
             threats.RemoveAt(i);
             breaches++;
+            breachFlash = .36;
+            particles.Burst(Center(threat), Color.OrangeRed, 16, 140, 3);
+            sfx(GameCue.Hit);
             hp = Math.Max(0, hp - threat.Profile.Impact);
-            if (threat.Kind == Enemy.Core) { Complete(false); return; }
+            if (threat.Kind == Enemy.Core || threat.Commander) { Complete(false); return; }
         }
 
         if (hp == 0) { Complete(false); return; }
         if (spawned == WaveSize && threats.Count == 0)
         {
-            if (wave == waves) { Complete(!finalRelay || bossStopped); return; }
+            ClearedWaves++;
+            if (wave == waves)
+            {
+                Complete(mode == DefenseMode.Training ? destroyed >= 3 : !finalRelay || bossStopped);
+                return;
+            }
+            if (mode == DefenseMode.Survival || mode == DefenseMode.BossRush)
+            {
+                hp = Math.Min(maxHp, hp + (mode == DefenseMode.BossRush ? 30 : 18));
+                for (int i = 0; i < reserve.Length; i++)
+                    reserve[i] = Math.Min(NexusCampaign.Weapons[i].Reserve, reserve[i] + NexusCampaign.Weapons[i].Magazine * 2);
+                pulses = Math.Min(2, pulses + 1);
+            }
+            sfx(GameCue.Wave);
             wave++;
             spawned = 0;
             spawnDelay = 2.1;
@@ -205,9 +248,17 @@ public sealed class NexusEncounterForm : Form
         aim = beamEnd = location;
         ammo[selectedWeapon]--;
         shotCooldown = Weapon.Cooldown;
-        beamTime = .14;
+        beamTime = Weapon.Ammo == AmmoType.Pulse ? .09 : .17;
         shotColor = Weapon.Beam;
         shotType = Weapon.Ammo;
+        sfx(shotType switch
+        {
+            AmmoType.Ion => GameCue.Ion, AmmoType.Photon => GameCue.Photon, AmmoType.Pulse => GameCue.Repeater,
+            AmmoType.Cryo => GameCue.Cryo, AmmoType.Arc => GameCue.Arc, _ => GameCue.Plasma
+        });
+        particles.Burst(Muzzle(), shotColor, shotType is AmmoType.Ion or AmmoType.Photon ? 14 : 6,
+            170, shotType == AmmoType.Photon ? 4 : 2, .24);
+        particles.Burst(location, shotColor, 5, 85, 2, .22);
         arcTargets = [];
         for (int i = threats.Count - 1; i >= 0; i--)
         {
@@ -253,6 +304,7 @@ public sealed class NexusEncounterForm : Form
         {
             equipment.Medkits--;
             hp = Math.Min(maxHp, hp + 40);
+            sfx(GameCue.Heal);
             persist();
             tip = "Botiquín aplicado. Blindaje restaurado.";
         }
@@ -276,7 +328,15 @@ public sealed class NexusEncounterForm : Form
     {
         Threat threat = threats[index];
         threat.Armor -= damage;
-        if (threat.Armor > 0) return;
+        threat.HitFlash = .16;
+        if (threat.Armor > 0)
+        {
+            particles.Burst(Center(threat), Color.White, 5, 105, 2, .22);
+            sfx(GameCue.Hit);
+            return;
+        }
+        particles.Burst(Center(threat), threat.Profile.Accent, threat.Commander ? 38 : 22, threat.Commander ? 230 : 145, 3.8f, .64);
+        sfx(GameCue.Break);
 
         threats.RemoveAt(index);
         destroyed++;
@@ -297,6 +357,7 @@ public sealed class NexusEncounterForm : Form
         pulses--;
         pulseCooldown = 3;
         pulseFlash = .60;
+        sfx(GameCue.Pulse);
         int targets = threats.Count;
         for (int i = targets - 1; i >= 0; i--)
         {
@@ -327,14 +388,19 @@ public sealed class NexusEncounterForm : Form
             return;
         }
         reloadTime = Weapon.Reload;
+        sfx(GameCue.Reload);
         UpdateHud();
     }
 
     private void Complete(bool won)
     {
         timer.Stop();
-        MessageBox.Show(this, won ? $"Zona defendida. Objetivos destruidos: {destroyed}."
-            : "Defensa fallida. El riesgo sigue activo y puedes volver a intentarlo.", Text);
+        sfx(won ? GameCue.Mission : GameCue.Fail);
+        string result = mode == DefenseMode.Survival ? $"Oleadas superadas: {ClearedWaves}. Enemigos neutralizados: {destroyed}." :
+            won ? $"Objetivo cumplido. Enemigos neutralizados: {destroyed}." :
+            mode == DefenseMode.Training ? "Neutraliza al menos tres drones para completar la práctica." :
+            "Defensa fallida. Puedes volver a intentarlo.";
+        MessageBox.Show(this, result, Text);
         DialogResult = won ? DialogResult.OK : DialogResult.Cancel;
     }
 
@@ -343,7 +409,7 @@ public sealed class NexusEncounterForm : Form
         life.Value = hp;
         string weapon = reloadTime > 0 ? "Recargando…" : $"{Weapon.Name} {ammo[selectedWeapon]}/{Capacity}";
         string reserveText = $"Reserva {reserve[selectedWeapon]}";
-        status.Text = $"Oleada {wave}/{waves}  ·  Enemigos nv. {EnemyLevel}  ·  Blindaje {hp}/{maxHp}  ·  {weapon}  ·  {reserveText}\n" +
+        status.Text = $"Oleada {(waves == 0 ? wave.ToString() : $"{wave}/{waves}")}  ·  Enemigos nv. {EnemyLevel}  ·  Blindaje {hp}/{maxHp}  ·  {weapon}  ·  {reserveText}\n" +
             "Clic: disparar  ·  1–6: arma  ·  R: recargar  ·  Q: pulso  ·  B: botiquín  ·  F: munición  ·  H: consejo";
         string charge = pulseCooldown > 0 ? $" · {pulseCooldown:0.0} s" : "";
         luma.Text = $"LUMA  /  {pulses} pulsos{charge} · {equipment.Medkits} botiquines     {tip}";
@@ -367,8 +433,10 @@ public sealed class NexusEncounterForm : Form
         var rect = arena.ClientRectangle;
         if (rect.Width < 2 || rect.Height < 2) return;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using var background = new LinearGradientBrush(rect, Color.FromArgb(5, 12, 32),
-            Color.FromArgb(30, 14, 43), 65f);
+        g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        NexusArt.DrawArenaBackdrop(g, rect);
+        using var background = new LinearGradientBrush(rect, Color.FromArgb(198, 5, 12, 32),
+            Color.FromArgb(231, 14, 9, 27), 65f);
         g.FillRectangle(background, rect);
         for (int i = 0; i < 100; i++)
         {
@@ -392,17 +460,26 @@ public sealed class NexusEncounterForm : Form
             g.DrawEllipse(wavePulse, lumaPosition.X - radius, lumaPosition.Y - radius, radius * 2, radius * 2);
         }
 
-        var muzzle = new PointF(rect.Width / 2f, rect.Height - 30);
-        g.FillPolygon(Brushes.LightSteelBlue,
-            new PointF[] {new(muzzle.X-30,rect.Height), new(muzzle.X-10,muzzle.Y), new(muzzle.X+10,muzzle.Y), new(muzzle.X+30,rect.Height) });
-        g.FillRectangle(Brushes.Turquoise, muzzle.X - 4, muzzle.Y + 4, 8, 23);
+        var muzzle = Muzzle();
+        DrawCadet(g, muzzle);
+        particles.Draw(g);
         if (beamTime > 0)
         {
             float thickness = shotType switch { AmmoType.Photon => 7, AmmoType.Ion => 4, AmmoType.Cryo => 5, _ => 3 };
-            using var glow = new Pen(Color.FromArgb(80, shotColor), thickness + 7);
-            using var beam = new Pen(shotColor, thickness);
+            int strength = (int)Math.Clamp(beamTime * 1500, 30, 255);
+            using var glow = new Pen(Color.FromArgb(strength / 3, shotColor), thickness + 11) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            using var beam = new Pen(Color.FromArgb(strength, shotColor), thickness) { StartCap = LineCap.Round, EndCap = LineCap.Round };
             g.DrawLine(glow, muzzle, beamEnd);
-            g.DrawLine(beam, muzzle, beamEnd);
+            float travel = (float)Math.Clamp(1 - beamTime / .17, 0, 1);
+            if (shotType is AmmoType.Pulse or AmmoType.Plasma)
+            {
+                float front = Math.Min(1, travel + .37f);
+                float back = Math.Max(0, travel - .16f);
+                PointF Trace(float fraction) => new(muzzle.X + (beamEnd.X - muzzle.X) * fraction,
+                    muzzle.Y + (beamEnd.Y - muzzle.Y) * fraction);
+                g.DrawLine(beam, Trace(back), Trace(front));
+            }
+            else g.DrawLine(beam, muzzle, beamEnd);
             if (shotType == AmmoType.Ion)
             {
                 foreach (int offset in new[] { -36, -17, 17, 36 })
@@ -413,54 +490,76 @@ public sealed class NexusEncounterForm : Form
             foreach (PointF branch in arcTargets)
                 g.DrawLines(beam, new PointF[] { beamEnd, new((beamEnd.X + branch.X) / 2 + 8, (beamEnd.Y + branch.Y) / 2 - 10), branch });
         }
+        if (breachFlash > 0)
+        {
+            using var edge = new Pen(Color.FromArgb((int)(breachFlash * 440), Color.OrangeRed), 13);
+            g.DrawRectangle(edge, 0, 0, rect.Width - 1, rect.Height - 1);
+        }
         g.DrawEllipse(Pens.LightCyan, aim.X - 8, aim.Y - 8, 16, 16);
         g.DrawLine(Pens.LightCyan, aim.X-12, aim.Y, aim.X+12, aim.Y);
         g.DrawLine(Pens.LightCyan, aim.X, aim.Y-12, aim.X, aim.Y+12);
     }
+    private PointF Muzzle() => new(arena.Width / 2f, arena.Height - 45);
+
+    private void DrawCadet(Graphics g, PointF muzzle)
+    {
+        Bitmap image = cadet[1];
+        const float height = 97;
+        float w = height * image.Width / image.Height;
+        float recoil = (float)Math.Max(0, beamTime) * 36;
+        using var shadow = new SolidBrush(Color.FromArgb(170, 0, 0, 0));
+        g.FillEllipse(shadow, muzzle.X - 44, muzzle.Y + 35, 88, 16);
+        g.DrawImage(image, muzzle.X - w / 2, muzzle.Y - 47 + recoil, w, height);
+        double direction = Math.Atan2(aim.Y - muzzle.Y, aim.X - muzzle.X);
+        var barrel = new PointF(muzzle.X + (float)Math.Cos(direction) * 25, muzzle.Y + (float)Math.Sin(direction) * 25);
+        using var casing = new Pen(Color.FromArgb(44, 63, 94), 9) { StartCap = LineCap.Round };
+        using var core = new Pen(Weapon.Beam, 2);
+        g.DrawLine(casing, muzzle, barrel);
+        g.DrawLine(core, muzzle, barrel);
+        if (beamTime > 0)
+        {
+            using var flash = new SolidBrush(Color.FromArgb((int)Math.Clamp(beamTime * 1450, 0, 225), shotColor));
+            g.FillEllipse(flash, barrel.X - 10, barrel.Y - 10, 20, 20);
+        }
+    }
+
     private void DrawThreat(Graphics g, Threat threat, Font font)
     {
         PointF p = Center(threat);
         float r = threat.Radius;
-        Color visible = Color.FromArgb(threat.Phased ? 85 : 255, threat.Profile.Accent);
-        var bounds = new RectangleF(p.X - r, p.Y - r, 2 * r, 2 * r);
-        PointF[] silhouette = threat.Kind switch
+        float tilt = (float)Math.Sin(threat.Age * (threat.Kind == Enemy.Raptor ? 15 : 6)) * (threat.Kind == Enemy.Stalker ? 11 : 4);
+        float bob = (float)Math.Sin(threat.Age * 11) * (threat.Stunned > 0 ? 1 : 3);
+        float size = r * 2.82f;
+        using var shadow = new SolidBrush(Color.FromArgb(threat.Phased ? 35 : 130, Color.Black));
+        g.FillEllipse(shadow, p.X - r, p.Y + r * .35f, r * 2, r * .75f);
+        GraphicsState pose = g.Save();
+        try
         {
-            Enemy.Bastion or Enemy.Golem =>
-                [new(p.X-r,p.Y-r*.15f), new(p.X-r*.68f,p.Y-r*.84f), new(p.X+r*.68f,p.Y-r*.84f),
-                 new(p.X+r,p.Y-r*.15f), new(p.X+r*.70f,p.Y+r*.72f), new(p.X-r*.70f,p.Y+r*.72f)],
-            Enemy.Raptor or Enemy.Stalker =>
-                [new(p.X-r,p.Y-r*.85f), new(p.X,p.Y-r*.32f), new(p.X+r,p.Y-r*.85f),
-                 new(p.X+r*.7f,p.Y+r*.22f), new(p.X,p.Y+r), new(p.X-r*.7f,p.Y+r*.22f)],
-            _ => [new(p.X-r,p.Y), new(p.X-r*.55f,p.Y-r*.78f), new(p.X,p.Y-r),
-                new(p.X+r*.55f,p.Y-r*.78f), new(p.X+r,p.Y), new(p.X,p.Y+r*.83f)]
-        };
-        using var body = new LinearGradientBrush(bounds, visible, Color.FromArgb(190, 8, 10, 25), 75);
-        using var edge = new Pen(visible, threat.Kind == Enemy.Core ? 3 : 1.65f);
-        using var glow = new SolidBrush(visible);
-        if (threat.Kind is Enemy.Spore or Enemy.Larva or Enemy.Specter)
-        {
-            g.FillEllipse(body, bounds);
-            g.DrawEllipse(edge, bounds);
-            if (threat.Kind == Enemy.Spore)
-                g.DrawEllipse(edge, p.X - r * .65f, p.Y - r * .60f, r * 1.30f, r * 1.20f);
+            g.TranslateTransform(p.X, p.Y + bob);
+            g.RotateTransform(tilt);
+            NexusArt.DrawCreature(g, threat.Kind, new RectangleF(-size / 2, -size / 2, size, size),
+                threat.Phased ? .30f : 1);
         }
-        else
+        finally { g.Restore(pose); }
+
+        if (threat.Kind == Enemy.Raptor && threat.Y > .48f && threat.Stunned <= 0)
         {
-            g.FillPolygon(body, silhouette);
-            g.DrawPolygon(edge, silhouette);
+            using var rush = new Pen(Color.FromArgb(113, Color.OrangeRed), 2);
+            g.DrawLine(rush, p.X - r * .75f, p.Y - r, p.X - r * .60f, p.Y - r * 1.6f);
+            g.DrawLine(rush, p.X + r * .75f, p.Y - r, p.X + r * .60f, p.Y - r * 1.6f);
         }
-        if (threat.Kind == Enemy.Core || threat.Stunned > 0)
+        if (threat.Kind == Enemy.Core || threat.Commander || threat.Stunned > 0 || threat.HitFlash > 0)
         {
-            using var halo = new Pen(threat.Stunned > 0 ? Color.Aquamarine : visible, 2)
-            { DashStyle = DashStyle.Dash };
-            g.DrawEllipse(halo, p.X - r - 5, p.Y - r - 5, 2 * r + 10, 2 * r + 10);
+            Color outline = threat.HitFlash > 0 ? Color.White : threat.Stunned > 0 ? Color.Aquamarine : threat.Profile.Accent;
+            using var halo = new Pen(Color.FromArgb(155, outline), 2) { DashStyle = DashStyle.Dash };
+            g.DrawEllipse(halo, p.X - r - 4, p.Y - r - 4, 2 * r + 8, 2 * r + 8);
         }
-        g.FillEllipse(glow, p.X - 7, p.Y - 5, 14, 10);
-        g.FillRectangle(Brushes.Black, p.X-r, p.Y-r-7, r*2, 4);
-        g.FillRectangle(glow, p.X-r, p.Y-r-7, r*2*threat.Armor/threat.Profile.Health(threat.Level), 4);
-        string title = $"{threat.Profile.Name} · Nv {threat.Level}";
+        using var hp = new SolidBrush(threat.Profile.Accent);
+        g.FillRectangle(Brushes.Black, p.X - r, p.Y - r - 12, r * 2, 5);
+        g.FillRectangle(hp, p.X - r, p.Y - r - 12, r * 2 * threat.Armor / threat.MaxArmor, 5);
+        string title = $"{threat.Profile.Name} · Nv {threat.Level}" + (threat.Commander ? " · JEFE" : "");
         float width = g.MeasureString(title, font).Width;
-        g.DrawString(title, font, Brushes.White, p.X - width / 2, p.Y + r);
+        g.DrawString(title, font, Brushes.White, p.X - width / 2, p.Y + r + 5);
     }
 
 }

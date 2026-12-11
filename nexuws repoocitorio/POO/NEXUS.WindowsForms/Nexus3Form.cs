@@ -38,6 +38,7 @@ public sealed class Nexus3Form : Form
     Anomalia anomaly = new("Interferencia Cuántica IRIS", 40);
     readonly NexusSave save = new();
     readonly NexusMusic music = new();
+    readonly NexusVoice voice = new();
     int frame;
     int progress;
     readonly System.Collections.Generic.List<string> history = new();
@@ -72,6 +73,7 @@ public sealed class Nexus3Form : Form
 
     void Award(int xp, string reason)
     {
+        music.Play(GameCue.Mission);
         save.Experience += xp;
         foreach (var achievement in NexusProgress.NewAchievements(save))
         {
@@ -102,6 +104,12 @@ public sealed class Nexus3Form : Form
             save.CapacitorUpgrade = loaded.CapacitorUpgrade;
             save.UnlockedWeapons = loaded.UnlockedWeapons;
             save.Medkits = loaded.Medkits;
+            save.EffectsEnabled = loaded.EffectsEnabled;
+            save.VoiceEnabled = loaded.VoiceEnabled;
+            save.RemixEnabled = loaded.RemixEnabled;
+            save.SurvivalBest = loaded.SurvivalBest;
+            save.BossRushBestSeconds = loaded.BossRushBestSeconds;
+            save.TrainingCompleted = loaded.TrainingCompleted;
             save.DailyContract = loaded.DailyContract;
             save.CompletedSectorEvents = loaded.CompletedSectorEvents;
             save.MusicEnabled = loaded.MusicEnabled;
@@ -153,8 +161,20 @@ public sealed class Nexus3Form : Form
                 if (progress == 100) Welcome();
             }
         };
-        Shown += (_, _) => { Restore(); Splash(); animation.Start(); try { music.Set(save.MusicEnabled, save.MusicVolume); } catch (Exception ex) { MessageBox.Show("No se pudo iniciar el audio: " + ex.Message); } };
-        FormClosing += (_, _) => { Persist(); music.Dispose(); };
+        Shown += (_, _) =>
+        {
+            Restore();
+            Splash();
+            animation.Start();
+            music.SetEffects(save.EffectsEnabled);
+            ChangeTrack(0);
+        };
+        FormClosing += (_, _) =>
+        {
+            Persist();
+            voice.Dispose();
+            music.Dispose();
+        };
     }
 
     Label Label(string text, int size = 11, bool bold = false, Color? color = null)
@@ -240,6 +260,7 @@ public sealed class Nexus3Form : Form
             }
         }
         Group("OPERACIONES", ("Inicio", "Centro de mando", Home), ("Atlas", "Atlas de sectores", Explore),
+            ("Modos", "Modos de juego", Modes), ("Academia", "Academia narrada", Academy),
             ("Anomalías", "Defensa IRIS", Anomalies), ("Misiones", "Misiones y logros", Missions), ("Contratos", "Contrato de campo", FieldContract), ("Bitácora", "Bitácora", History));
         Group("EQUIPAMIENTO", ("Perfil", "Perfil del cadete", Profile), ("Inventario", "Arsenal e inventario", Inventory),
             ("Tienda", "Tienda IRIS", Shop), ("LUMA", "Suministros LUMA", LumaGuide), ("Recarga", "Recargar energía", Recharge));
@@ -271,6 +292,7 @@ public sealed class Nexus3Form : Form
 
     void ClearPage()
     {
+        voice.Stop();
         animatedHero = null;
         while (page.Controls.Count > 0)
             page.Controls[0].Dispose();
@@ -440,6 +462,7 @@ public sealed class Nexus3Form : Form
             Add(levels);
             Info(player.Nombre, $"Estabilidad {player.Estabilidad}%   ·   XP {save.Experience}   ·   Sectores asegurados {exploredMissions}", 93);
         }
+        AddGrid([Button("Modos de juego", Modes), Button("Academia narrada", Academy)], 57);
         Add(Button("Contrato diario de campo", FieldContract));
         Add(Button("MISIONES Y LOGROS", Missions));
         Add(Button("ARSENAL E INVENTARIO", Inventory));
@@ -489,7 +512,7 @@ public sealed class Nexus3Form : Form
         var activateProfileButton = Button("ACTIVAR PERFIL", () => {
             if (nameBox!.Text.Trim().Length < 2) { MessageBox.Show("Escribe un nombre de al menos dos caracteres."); return; }
             player = new Explorador(nameBox.Text.Trim(), (int)ageBox!.Value, 80, 90);
-            status.Text = "● EXPLORADOR CONECTADO   •   " + player.Nombre.ToUpperInvariant(); Log("Cadete " + player.Nombre + " registrado"); Home();
+            status.Text = "● EXPLORADOR CONECTADO   •   " + player.Nombre.ToUpperInvariant(); Log("Cadete " + player.Nombre + " registrado"); Academy();
         }, true);
         activateProfileButton.Dock = DockStyle.None; activateProfileButton.SetBounds(22, 190, 260, 44);
         card.Controls.AddRange(new Control[] { l, nameBox, age, ageBox, activateProfileButton }); Add(card);
@@ -500,6 +523,144 @@ public sealed class Nexus3Form : Form
         if (player != null) return true;
         MessageBox.Show("Primero registra tu perfil de explorador.", "NEXUS");
         Profile(); return false;
+    }
+
+    void Modes()
+    {
+        SelectSection("Modos");
+        Screen("Modos de juego", "Entrena y compite por tus marcas personales con el arsenal completo.");
+        Info("CAMPAÑA IRIS", "Explora los cinco sectores, cierra anomalías y conserva tu progreso y tus recursos.", 105);
+        Add(Button("Entrar al atlas", Explore, true));
+        Info("SUPERVIVENCIA", $"Resiste oleadas crecientes. Recupera blindaje y munición entre rondas. Récord personal: {save.SurvivalBest} oleadas.", 105);
+        Add(Button("Jugar Supervivencia", () => PlayChallenge(DefenseMode.Survival), true));
+        string best = save.BossRushBestSeconds == 0 ? "aún sin marca" : TimeSpan.FromSeconds(save.BossRushBestSeconds).ToString(@"mm\:ss");
+        Info("ASALTO DE JEFES", $"Tres rondas con jefes reforzados. Prioriza al Gólem, al Espectro y al Núcleo. Mejor tiempo: {best}.", 105);
+        Add(Button("Jugar Asalto de jefes", () => PlayChallenge(DefenseMode.BossRush), true));
+        Add(Button("Academia y prácticas", Academy));
+    }
+
+    NexusSave LoanEquipment(bool training) => new()
+    {
+        ArmorUpgrade = training ? 3 : 2,
+        CapacitorUpgrade = 2,
+        Medkits = 3,
+        UnlockedWeapons = Enumerable.Range(0, NexusCampaign.Weapons.Length).ToHashSet()
+    };
+
+    void PlayChallenge(DefenseMode mode)
+    {
+        if (!RequirePlayer()) return;
+        ChangeTrack(mode == DefenseMode.Survival ? 3 : 4);
+        try
+        {
+            using var encounter = new NexusEncounterForm(3, LoanEquipment(false), false, () => { }, music.Play, mode);
+            DialogResult result = encounter.ShowDialog(this);
+            if (mode == DefenseMode.Survival && encounter.ClearedWaves > save.SurvivalBest)
+            {
+                save.SurvivalBest = encounter.ClearedWaves;
+                Log($"Nuevo récord de Supervivencia: {save.SurvivalBest} oleadas.");
+            }
+            if (mode == DefenseMode.BossRush && result == DialogResult.OK &&
+                (save.BossRushBestSeconds == 0 || encounter.DurationSeconds < save.BossRushBestSeconds))
+            {
+                save.BossRushBestSeconds = encounter.DurationSeconds;
+                Log($"Nuevo récord de Asalto de jefes: {save.BossRushBestSeconds} segundos.");
+            }
+        }
+        finally { ChangeTrack(0); }
+        Modes();
+    }
+
+    void Academy()
+    {
+        SelectSection("Academia");
+        string name = player?.Nombre ?? "cadete";
+        Screen("Academia de LUMA", $"Hola, {name}. Elige una práctica. Cada lección incluye narración, texto y un ejercicio.");
+        LessonChoice("exploracion", "Exploración", "Aprende a moverte, correr y seguir la ruta que marca LUMA.");
+        LessonChoice("mineria", "Extracción", "Escanea una veta, corta con precisión y estabiliza el cristal.");
+        LessonChoice("combate", "Defensa", "Apunta, recarga y usa el apoyo de LUMA antes de proteger un relé real.");
+        Add(Button("Ir a campaña", Explore));
+    }
+
+    void LessonChoice(string key, string title, string detail)
+    {
+        string completed = save.TrainingCompleted.Contains(key) ? " · Completada" : "";
+        Info(title + completed, detail, 88);
+        Add(Button("Abrir práctica de " + title.ToLowerInvariant(), () => Lesson(key, title), true));
+    }
+
+    void Lesson(string key, string title)
+    {
+        SelectSection("Academia");
+        string name = player?.Nombre ?? "cadete";
+        string directions = key switch
+        {
+            "exploracion" => "Muévete con las flechas o con W, A, S y D. Mantén Mayúsculas para correr. Sigue la ruta verde hasta la caja y pulsa E al llegar. Pulsa H para alternar el objetivo marcado y M para ver el minimapa.",
+            "mineria" => "Primero alinea el dial con la señal y confirma. Luego pulsa Espacio cuando la línea blanca entre en la zona turquesa, dos veces. Memoriza la secuencia y reprodúcela con las teclas uno a cuatro. Al final, recoge el cristal.",
+            _ => "Mueve el ratón y haz clic para disparar a los drones. Usa R para recargar y las teclas uno a seis para cambiar de arma. Q activa mi pulso. B restaura blindaje si tienes botiquines. F pide munición de emergencia cuando queda poca. Neutraliza al menos tres drones."
+        };
+        string narration = $"Cadete {name}. Soy Luma. Bienvenido a la práctica de {title.ToLowerInvariant()}. {directions}";
+        Screen(title, "Práctica de la Academia de LUMA");
+        Info("INSTRUCCIONES DE LUMA", narration, 162);
+        var voiceStatus = Label("", 10, false, muted);
+        voiceStatus.Height = 51;
+        void Narrate()
+        {
+            voice.Speak(narration, out string result);
+            voiceStatus.Text = result;
+        }
+        AddGrid([Button("Escuchar instrucciones", Narrate), Button("Iniciar práctica", () =>
+        {
+            if (!RequirePlayer()) return;
+            if (save.VoiceEnabled) Narrate();
+            if (Practice(key))
+            {
+                if (save.TrainingCompleted.Add(key)) Log($"Práctica de {title.ToLowerInvariant()} completada.");
+                music.Play(GameCue.Mission);
+                MessageBox.Show(this, $"Buen trabajo, {player!.Nombre}. Práctica de {title.ToLowerInvariant()} completada.", "LUMA");
+            }
+            Academy();
+        }, true)], 57);
+        Add(voiceStatus);
+        Add(Button("Volver a la academia", Academy));
+        if (save.VoiceEnabled) Narrate();
+    }
+
+    bool Practice(string key)
+    {
+        ChangeTrack(5);
+        try
+        {
+            if (key == "mineria")
+            {
+                using var training = new NexusMiningForm(142, music.Play);
+                return training.ShowDialog(this) == DialogResult.OK;
+            }
+            if (key == "combate")
+            {
+                using var training = new NexusEncounterForm(1, LoanEquipment(true), false, () => { },
+                    music.Play, DefenseMode.Training);
+                return training.ShowDialog(this) == DialogResult.OK;
+            }
+
+            string[] trainingMap = NexusWorld.Generate(0, maps[0]).Split('|');
+            for (int y = 0; y < trainingMap.Length; y++)
+                trainingMap[y] = trainingMap[y].Replace('◆', '.').Replace('⚠', '.');
+            char[] row = trainingMap[2].ToCharArray();
+            row[7] = NexusSectorEvents.Cache;
+            trainingMap[2] = new string(row);
+            using var map = new NexusAdventureForm(0, string.Join("|", trainingMap),
+                (_, _, tile, _) => tile == NexusSectorEvents.Cache,
+                () => "Práctica · Recupera la caja marcada por LUMA",
+                _ => true, (_, _, _) => false, () => null, () => "Esta práctica no consume botiquines.",
+                music.Play, training: true);
+            return map.ShowDialog(this) == DialogResult.OK;
+        }
+        finally
+        {
+            voice.Stop();
+            ChangeTrack(0);
+        }
     }
 
     void Explore()
@@ -567,17 +728,13 @@ public sealed class Nexus3Form : Form
         ChangeTrack(2);
         try
         {
-            using var encounter = new NexusEncounterForm(tier, save, boss, Persist);
+            using var encounter = new NexusEncounterForm(tier, save, boss, Persist, music.Play);
             return encounter.ShowDialog(Form.ActiveForm ?? this) == DialogResult.OK;
         }
         finally { ChangeTrack(returnTrack); }
     }
 
-    void ChangeTrack(int track)
-    {
-        try { music.Set(save.MusicEnabled, save.MusicVolume, track); }
-        catch (Exception ex) { status.Text = "Audio: " + ex.Message; }
-    }
+    void ChangeTrack(int track) => music.Set(save.MusicEnabled, save.MusicVolume, track, save.RemixEnabled);
 
     void OpenMap(int index)
     {
@@ -679,8 +836,9 @@ public sealed class Nexus3Form : Form
                 player.ModificarEnergia(25);
                 player.ModificarEstabilidad(25);
                 Log("LUMA aplicó un botiquín en el mapa.");
+                music.Play(GameCue.Heal);
                 return "Botiquín aplicado. Recuperaste energía y estabilidad.";
-            });
+            }, music.Play);
         ChangeTrack(1);
         try { adventure.ShowDialog(this); }
         finally { ChangeTrack(0); }
@@ -769,6 +927,7 @@ public sealed class Nexus3Form : Form
 
     void ResetShell()
     {
+        voice.Stop();
         animatedHero = null;
         while (Controls.Count > 0) Controls[0].Dispose();
         navigation.Clear();
@@ -832,6 +991,9 @@ public sealed class Nexus3Form : Form
         save.UnlockedWeapons = new() { 0 };
         save.Medkits = 2;
         save.DailyContract = new();
+        save.SurvivalBest = 0;
+        save.BossRushBestSeconds = 0;
+        save.TrainingCompleted.Clear();
         save.CompletedSectorEvents.Clear();
         save.ScannedCells.Clear(); save.CollectedCrystals.Clear(); save.ResolvedRisks.Clear(); save.Achievements.Clear();
         Profile();
@@ -955,7 +1117,7 @@ public sealed class Nexus3Form : Form
     void MusicSettings()
     {
         SelectSection("Audio");
-        Screen("Audio y ajustes", "Ajusta la banda sonora y las animaciones del menú.");
+        Screen("Audio y ajustes", "Configura la música, los efectos y la voz de LUMA.");
         var audio = Card(164);
         var title = Label($"Banda sonora · {save.MusicVolume}%", 14, true, cyan);
         title.Height = 36; title.Dock = DockStyle.Top;
@@ -972,14 +1134,31 @@ public sealed class Nexus3Form : Form
             save.MusicEnabled = !save.MusicEnabled;
             ApplyMusic();
         }));
+        Add(Button(save.EffectsEnabled ? "Silenciar efectos" : "Activar efectos", () =>
+        {
+            save.EffectsEnabled = !save.EffectsEnabled;
+            music.SetEffects(save.EffectsEnabled);
+            Persist();
+            MusicSettings();
+        }));
+        Add(Button(save.VoiceEnabled ? "Desactivar narración automática" : "Activar narración automática", () =>
+        {
+            save.VoiceEnabled = !save.VoiceEnabled;
+            Persist();
+            MusicSettings();
+        }));
+        Add(Button(save.RemixEnabled ? "Usar mezcla ambiental" : "Usar mezcla remix", () =>
+        {
+            save.RemixEnabled = !save.RemixEnabled;
+            ApplyMusic();
+        }));
         Add(Button(animationsEnabled ? "Desactivar animaciones del menú" : "Activar animaciones del menú",
             () => { animationsEnabled = !animationsEnabled; MusicSettings(); }));
     }
 
     void ApplyMusic()
     {
-        try { music.Set(save.MusicEnabled, save.MusicVolume); }
-        catch (Exception ex) { MessageBox.Show("Error de audio: " + ex.Message); }
+        ChangeTrack(0);
         Persist();
         MusicSettings();
     }
